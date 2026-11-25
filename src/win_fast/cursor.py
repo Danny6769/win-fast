@@ -41,6 +41,22 @@ def shine_progress(elapsed):
     return t / SHINE_TIME if t < SHINE_TIME else None
 
 
+def along(points, lengths, progress):
+    if progress >= 1 or lengths[-1] <= 0:
+        return float(points[-1][0]), float(points[-1][1])
+    want = max(0.0, progress) * lengths[-1]
+    lo, hi = 0, len(lengths) - 1
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if lengths[mid] <= want:
+            lo = mid
+        else:
+            hi = mid
+    span = lengths[hi] - lengths[lo]
+    f = (want - lengths[lo]) / span if span else 0.0
+    return (points[lo][0] + (points[hi][0] - points[lo][0]) * f, points[lo][1] + (points[hi][1] - points[lo][1]) * f)
+
+
 def start_point(last, gone_at, now, real):
     if last and (not gone_at or now < gone_at):
         return last
@@ -79,6 +95,7 @@ class Ghost:
         self.hide_at = None
         self.pulse_t = None
         self.pulse_pending = False
+        self.track = None
         self._window()
 
     def _window(self):
@@ -150,10 +167,18 @@ class Ghost:
         if dur <= 0:
             self.pos = self.dst
 
+    def follow(self, points, duration):
+        self.goto(points[0][0], points[0][1], 0)
+        lengths = [0.0]
+        for a, b in zip(points, points[1:]):
+            lengths.append(lengths[-1] + math.hypot(b[0] - a[0], b[1] - a[1]))
+        self.track = (points, lengths, time.monotonic(), max(0.01, duration))
+        self.dst = (float(points[-1][0]), float(points[-1][1]))
+
     def pulse(self):
         if self.phase == 'hidden':
             return
-        if self.dur > 0:
+        if self.dur > 0 or self.track is not None:
             self.pulse_pending = True
         else:
             self.pulse_t = self.shine_t = time.monotonic()
@@ -173,13 +198,17 @@ class Ghost:
             self.phase, self.phase_t, self.hide_at = 'hiding', now, None
         if self.phase == 'hidden':
             return False
+        if self.track is not None:
+            self.pos = along(self.track[0], self.track[1], (now - self.track[2]) / self.track[3])
+            if now - self.track[2] >= self.track[3]:
+                self.track = None
         if self.dur > 0:
             t = min(1.0, (now - self.t0) / self.dur)
             e = ease(t)
             self.pos = (self.src[0] + (self.dst[0] - self.src[0]) * e, self.src[1] + (self.dst[1] - self.src[1]) * e)
             if t >= 1:
                 self.dur = 0.0
-        if self.dur <= 0 and self.pulse_pending:
+        if self.dur <= 0 and self.track is None and self.pulse_pending:
             self.pulse_pending = False
             self.pulse_t = self.shine_t = now
         if self.phase == 'showing':
@@ -265,6 +294,8 @@ def _run():
             while True:
                 if kind == 'to':
                     ghost.goto(*val)
+                elif kind == 'track':
+                    ghost.follow(*val)
                 elif kind == 'pulse':
                     ghost.pulse()
                 elif kind == 'hide':
@@ -296,19 +327,31 @@ def _start():
         _ready.wait(3)
 
 
-def glide(x, y, wait=True):
+def glide(x, y, wait=True, duration=None):
     if not ENABLED:
         return
     try:
         _start()
         now = time.monotonic()
         start = start_point(_last[0], _gone_at[0], now, real_pos())
-        dur = glide_time(math.hypot(x - start[0], y - start[1]))
+        dur = glide_time(math.hypot(x - start[0], y - start[1])) if duration is None else duration
         _last[0] = (x, y)
         _gone_at[0] = 0.0
         _q.put(('to', (x, y, dur)))
         if wait and dur:
             time.sleep(dur)
+    except Exception:
+        pass
+
+
+def follow(points, duration):
+    if not ENABLED or len(points) < 2:
+        return
+    try:
+        _start()
+        _last[0] = tuple(points[-1])
+        _gone_at[0] = 0.0
+        _q.put(('track', (points, duration)))
     except Exception:
         pass
 

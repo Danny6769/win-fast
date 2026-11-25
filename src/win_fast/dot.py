@@ -455,6 +455,8 @@ class Engine:
                 if pending and now - pending_t >= ANSWER_WAIT:
                     on_answer(pending)
                     pending, answered = None, True
+                if proc.poll() is not None and events.empty():
+                    return (False, 'Claude wurde unterbrochen', None) if acted else None
                 if now > deadline:
                     self.stop()
                     return False, 'timeout', None
@@ -645,6 +647,7 @@ def _extend(u32, k32):
     u32.GetClipboardData.restype = H
     u32.GetClipboardData.argtypes = [wintypes.UINT]
     u32.IsWindow.argtypes = [wintypes.HWND]
+    u32.IsHungAppWindow.argtypes = [wintypes.HWND]
     u32.IsZoomed.argtypes = [wintypes.HWND]
     u32.SystemParametersInfoW.argtypes = [wintypes.UINT, wintypes.UINT, ctypes.c_void_p, wintypes.UINT]
     u32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
@@ -751,6 +754,8 @@ class Dot:
         self.mid = Surface(self.u32, self.g32, self.big.w, self.he + 2 * self.pad)
         self.body_key = self.body_img = self.content_key = self.content_img = None
         self.frame_t = time.monotonic()
+        self.where = ''
+        threading.Thread(target=self._watch, daemon=True, name='win-fast-dot-watch').start()
         self.right = self.bottom = 0
         self._place()
         self._window()
@@ -775,6 +780,15 @@ class Dot:
             if (right, bottom) != (self.right, self.bottom):
                 self.right, self.bottom = right, bottom
                 self.dirty = True
+
+    def _watch(self):
+        stalled = False
+        while True:
+            time.sleep(1.0)
+            late = time.monotonic() - self.frame_t > 3.0
+            if late and not stalled:
+                note(f'ui thread stalled in {self.where or "tick"}')
+            stalled = late
 
     def _changed(self):
         self.changed = True
@@ -824,14 +838,10 @@ class Dot:
             return
         if fg:
             self.prev_fg = fg
-        cur = self.k32.GetCurrentThreadId()
-        other = u.GetWindowThreadProcessId(fg, None) if fg else 0
-        attached = bool(other and other != cur and u.AttachThreadInput(cur, other, True))
+        self.where = 'activate'
         u.SetForegroundWindow(self.hwnd)
-        u.SetFocus(self.hwnd)
-        if attached:
-            u.AttachThreadInput(cur, other, False)
-        note(f'activate attached={attached} ok={u.GetForegroundWindow() == self.hwnd} from={self._class(fg)}')
+        self.where = ''
+        note(f'activate ok={u.GetForegroundWindow() == self.hwnd} from={self._class(fg)}')
 
     def _click_self(self):
         u = self.u32
@@ -852,9 +862,12 @@ class Dot:
         u = self.u32
         if u.GetForegroundWindow() != self.hwnd:
             return
-        target = self.prev_fg if self.prev_fg and u.IsWindow(self.prev_fg) else u.GetShellWindow()
+        usable = self.prev_fg and u.IsWindow(self.prev_fg) and not u.IsHungAppWindow(self.prev_fg)
+        target = self.prev_fg if usable else u.GetShellWindow()
         if target:
+            self.where = 'release'
             u.SetForegroundWindow(target)
+            self.where = ''
 
     def _status(self, now):
         job = self.runner.job
@@ -1051,11 +1064,7 @@ class Dot:
             self.focus_next = now
             self.focus_tries = 0
         if hovering and not focused and self.focus_next <= now < self.focus_until:
-            if self.focus_tries == 0:
-                self._activate()
-                self.focus_tries = 1
-                self.focus_next = now + 0.15
-            elif self.p > 0.5 and self.focus_tries <= 3:
+            if self.p > 0.2 and self.focus_tries <= 3:
                 self._click_self()
                 self.focus_tries += 1
                 self.focus_next = now + 0.2

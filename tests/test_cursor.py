@@ -22,7 +22,7 @@ def rig(monkeypatch):
     monkeypatch.setattr(uia, 'point_for', lambda target: (300, 200))
     monkeypatch.setattr(actions, 'pointer', lambda: (900, 700))
     monkeypatch.setattr(actions, 'set_pointer', lambda pos: log.append(('restore',) + tuple(pos)))
-    monkeypatch.setattr(cursor, 'glide', lambda x, y, wait=True: log.append(('glide', x, y)))
+    monkeypatch.setattr(cursor, 'glide', lambda x, y, wait=True, duration=None: log.append(('glide', x, y)))
     monkeypatch.setattr(cursor, 'pulse', lambda: log.append(('pulse',)))
     monkeypatch.setattr(cursor, 'DWELL', 0)
     monkeypatch.setattr(cursor, 'ENABLED', True)
@@ -150,3 +150,138 @@ def test_named_window_is_chosen_from_titles_without_ui_walk(monkeypatch):
     assert uia.pick_window('whatsapp') == ('control', 20)
     assert uia.pick_window('Brave') == ('control', 40)
     assert uia.pick_window('clau') == ('control', 30)
+
+
+@pytest.fixture
+def drag_rig(rig, monkeypatch):
+    points = {'start': (100, 100), 'end': (400, 100)}
+    monkeypatch.setattr(uia, 'point_for', lambda target: points[target] if isinstance(target, str) else tuple(target))
+    monkeypatch.setattr(actions, 'mouse_move', lambda x, y: rig.append(('move', round(x), round(y))))
+    monkeypatch.setattr(actions, 'mouse_button', lambda down: rig.append(('down',) if down else ('up',)))
+    monkeypatch.setattr(actions.time, 'sleep', lambda seconds: None)
+    return rig
+
+
+def test_drag_presses_moves_in_steps_and_releases(drag_rig):
+    assert actions.drag('start', 'end') == 'drag 100,100 -> 400,100'
+    kinds = [entry[0] for entry in drag_rig]
+    assert kinds[:3] == ['glide', 'move', 'down'] and drag_rig[1] == ('move', 100, 100)
+    assert kinds.index('down') < kinds.index('up') and kinds[-2:] == ['pulse', 'restore']
+    moves = [entry for entry in drag_rig[kinds.index('down'):kinds.index('up')] if entry[0] == 'move']
+    assert len(moves) >= 7 and moves[-1] == ('move', 400, 100)
+    assert all(a[1] <= b[1] for a, b in zip(moves, moves[1:]))
+    assert drag_rig[-1] == ('restore', 900, 700)
+
+
+def test_drag_releases_the_button_even_if_moving_fails(drag_rig, monkeypatch):
+    def broken(x, y):
+        if x > 200:
+            raise OSError('blocked')
+        drag_rig.append(('move', round(x), round(y)))
+
+    monkeypatch.setattr(actions, 'mouse_move', broken)
+    with pytest.raises(OSError):
+        actions.drag('start', 'end')
+    assert ('up',) in drag_rig
+
+
+def test_drag_step_needs_two_targets():
+    assert actions.validate_step({'drag': [1, 2], 'to': [30, 40]}) == 'drag'
+    assert actions.validate_step({'drag': {'name': 'Regler'}, 'to': [30, 40], 'stay': True}) == 'drag'
+    with pytest.raises(UIError):
+        actions.validate_step({'drag': [1, 2]})
+    with pytest.raises(UIError):
+        actions.validate_step({'drag': [1, 2], 'to': 'rechts'})
+    with pytest.raises(UIError):
+        actions.validate_step({'click': [1, 2], 'to': [3, 4]})
+
+
+def test_drag_path_is_straight_and_bounded():
+    path = actions.drag_path((0, 0), (240, 0))
+    assert len(path) == 10 and path[-1] == (240, 0) and path[0] == (24, 0)
+    assert len(actions.drag_path((0, 0), (10, 0))) == 6
+    assert len(actions.drag_path((0, 0), (9000, 0))) == 60
+
+
+def test_densify_keeps_corners_and_limits_spacing():
+    pts = actions.densify([(0, 0), (30, 0), (30, 12)], 6)
+    assert pts[0] == (0, 0) and (30, 0) in pts and pts[-1] == (30, 12)
+    assert all(abs(b[0] - a[0]) + abs(b[1] - a[1]) <= 6.001 for a, b in zip(pts, pts[1:]))
+    assert len(pts) == 8
+
+
+def test_smooth_path_passes_through_points_and_closes():
+    control = [(0, 0), (100, 0), (100, 100), (0, 100)]
+    open_curve = actions.smooth_path(control)
+    assert open_curve[0] == (0, 0) and open_curve[-1] == (0, 100)
+    assert all(any(abs(p[0] - c[0]) < 1e-6 and abs(p[1] - c[1]) < 1e-6 for p in open_curve) for c in control)
+    assert len(open_curve) > 60
+    closed = actions.smooth_path(control, closed=True)
+    assert abs(closed[-1][0]) < 1e-6 and abs(closed[-1][1]) < 1e-6
+    assert actions.smooth_path([(0, 0), (5, 5)]) == [(0, 0), (5, 5)]
+
+
+def test_plan_path_closes_and_caps_the_number_of_moves(monkeypatch):
+    square = actions.plan_path([(0, 0), (60, 0), (60, 60)], step=6, closed=True)
+    assert square[0] == (0, 0) and square[-1] == (0, 0)
+    monkeypatch.setattr(actions, 'PATH_MAX', 50)
+    assert len(actions.plan_path([(0, 0), (10000, 0)], step=1)) <= 52
+
+
+@pytest.fixture
+def path_rig(rig, monkeypatch):
+    monkeypatch.setattr(actions, 'mover', lambda: lambda x, y: rig.append(('move', round(x), round(y))))
+    monkeypatch.setattr(actions, 'mouse_button', lambda down: rig.append(('down',) if down else ('up',)))
+    monkeypatch.setattr(cursor, 'follow', lambda points, duration: rig.append(('follow', len(points))))
+    sleeps = []
+    monkeypatch.setattr(actions.time, 'sleep', sleeps.append)
+    return rig, sleeps
+
+
+def test_path_is_one_stroke_with_all_points(path_rig):
+    rig, sleeps = path_rig
+    result = actions.trace([[100, 100], [160, 100], [160, 160]], step=6)
+    kinds = [entry[0] for entry in rig]
+    assert kinds.count('down') == 1 and kinds.count('up') == 1
+    assert kinds[:3] == ['glide', 'move', 'down'] and rig[1] == ('move', 100, 100)
+    stroke = rig[kinds.index('down') + 1:kinds.index('up')]
+    moves = [entry for entry in stroke if entry[0] == 'move']
+    assert len(moves) == 20 and moves[-1] == ('move', 160, 160) and ('move', 160, 100) in moves
+    assert kinds[-2:] == ['pulse', 'restore'] and rig[-1] == ('restore', 900, 700)
+    assert result == 'path 3 points, 21 moves'
+    assert sleeps.count(0.001) == 20 // actions.PATH_BURST and sum(sleeps) < 0.2
+
+
+def test_path_releases_the_button_on_error(path_rig, monkeypatch):
+    rig, _ = path_rig
+
+    def broken():
+        def move(x, y):
+            if x > 130:
+                raise UIError('blocked')
+            rig.append(('move', round(x), round(y)))
+        return move
+
+    monkeypatch.setattr(actions, 'mover', broken)
+    with pytest.raises(UIError):
+        actions.trace([[100, 100], [200, 100]])
+    assert ('up',) in rig
+
+
+def test_path_step_validation_and_recording_warning():
+    assert actions.validate_step({'path': [[1, 2], [30, 40], [5, 6]], 'step': 4, 'smooth': True, 'closed': True}) == 'path'
+    for bad in ({'path': [[1, 2]]}, {'path': [[1, 2], 'x']}, {'path': [[1, 2], [3, 4]], 'step': 0},
+                {'path': [[1, 2], [3, 4]], 'smooth': 'ja'}, {'path': [[1, 2], [3, 4]], 'to': [5, 6]}):
+        with pytest.raises(UIError):
+            actions.validate_step(bad)
+    step = {'path': [[1, 2], [30, 40]]}
+    assert actions.to_selectors(step, 'path') == (step, 'uses screen coordinates; may break if the window moves')
+    assert actions.step_selectors(step, 'path') == []
+
+
+def test_ghost_position_along_a_track():
+    points, lengths = [(0, 0), (10, 0), (10, 10)], [0.0, 10.0, 20.0]
+    assert cursor.along(points, lengths, 0) == (0, 0)
+    assert cursor.along(points, lengths, 0.25) == (5.0, 0.0)
+    assert cursor.along(points, lengths, 0.75) == (10.0, 5.0)
+    assert cursor.along(points, lengths, 1.5) == (10.0, 10.0)
