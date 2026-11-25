@@ -31,6 +31,7 @@ SYSTEM = ('You are in an ongoing chat that the user types into the win-fast desk
 NO_WINDOW = 0x08000000
 MAX_TEXT = 2000
 MAX_LINES = 9
+ANSWER_WAIT = 0.5
 GRACE = 5.0
 WNDPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
 
@@ -155,30 +156,34 @@ def server_command():
     return {'command': 'uv', 'args': ['run', '--offline', '--directory', str(root), 'win-fast']}
 
 
-def build_command(config, resume=None):
-    cmd = [claude_exe(), '-p', '--output-format', 'json', '--model', MODEL, '--mcp-config', str(config),
-           '--strict-mcp-config', '--allowedTools', 'mcp__win-fast']
+def stream_command(config, resume=None):
+    cmd = [claude_exe(), '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
+           '--model', MODEL, '--mcp-config', str(config), '--strict-mcp-config', '--allowedTools', 'mcp__win-fast']
     if resume:
         cmd += ['--resume', resume]
     return cmd + ['--append-system-prompt', SYSTEM]
 
 
-def parse_result(code, out, err):
-    data = {}
-    try:
-        loaded = json.loads(out)
-        if isinstance(loaded, list):
-            loaded = next((x for x in reversed(loaded) if isinstance(x, dict) and x.get('type') == 'result'), {})
-        if isinstance(loaded, dict):
-            data = loaded
-    except (ValueError, TypeError):
-        pass
-    text = str(data.get('result') or '').strip()
-    ok = code == 0 and bool(data) and not data.get('is_error')
-    if not text:
-        text = (err or '').strip() or (out or '').strip() or ('finished' if ok else f'claude exited with code {code}')
-    session = data.get('session_id')
-    return ok, ' '.join(text.split()), session if isinstance(session, str) and session else None
+def user_line(task):
+    message = {'role': 'user', 'content': [{'type': 'text', 'text': task}]}
+    return json.dumps({'type': 'user', 'message': message}) + '\n'
+
+
+def final_text(event):
+    if event.get('parent_tool_use_id'):
+        return ''
+    blocks = (event.get('message') or {}).get('content')
+    if not isinstance(blocks, list) or any(isinstance(b, dict) and b.get('type') == 'tool_use' for b in blocks):
+        return ''
+    text = ' '.join(str(b.get('text') or '') for b in blocks if isinstance(b, dict) and b.get('type') == 'text')
+    return ' '.join(text.split())
+
+
+def result_of(event):
+    text = ' '.join(str(event.get('result') or '').split())
+    ok = not event.get('is_error') and event.get('subtype', 'success') == 'success'
+    session = event.get('session_id')
+    return ok, text or ('finished' if ok else 'failed'), session if isinstance(session, str) and session else None
 
 
 def load_session(now=None):
@@ -226,74 +231,218 @@ def _kill(proc):
         subprocess.run(['taskkill', '/PID', str(proc.pid), '/T', '/F'], capture_output=True, creationflags=NO_WINDOW)
 
 
+class _BASIC(ctypes.Structure):
+    _fields_ = [('PerProcessUserTimeLimit', ctypes.c_longlong), ('PerJobUserTimeLimit', ctypes.c_longlong),
+                ('LimitFlags', wintypes.DWORD), ('MinimumWorkingSetSize', ctypes.c_size_t),
+                ('MaximumWorkingSetSize', ctypes.c_size_t), ('ActiveProcessLimit', wintypes.DWORD),
+                ('Affinity', ctypes.c_size_t), ('PriorityClass', wintypes.DWORD), ('SchedulingClass', wintypes.DWORD)]
+
+
+class _EXTENDED(ctypes.Structure):
+    _fields_ = [('Basic', _BASIC), ('IoInfo', ctypes.c_ulonglong * 6), ('ProcessMemoryLimit', ctypes.c_size_t),
+                ('JobMemoryLimit', ctypes.c_size_t), ('PeakProcessMemoryUsed', ctypes.c_size_t),
+                ('PeakJobMemoryUsed', ctypes.c_size_t)]
+
+
+_JOB = []
+
+
+def tie_to_parent(proc):
+    try:
+        k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+        k32.CreateJobObjectW.restype = wintypes.HANDLE
+        k32.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+        k32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+        k32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+        if not _JOB:
+            job = k32.CreateJobObjectW(None, None)
+            info = _EXTENDED()
+            info.Basic.LimitFlags = 0x2000
+            if not job or not k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):
+                return False
+            _JOB.append(job)
+        return bool(k32.AssignProcessToJobObject(_JOB[0], wintypes.HANDLE(int(proc._handle))))
+    except Exception:
+        return False
+
+
+class Engine:
+    def __init__(self):
+        self.proc = None
+        self.events = queue.Queue()
+
+    def alive(self):
+        return self.proc is not None and self.proc.poll() is None
+
+    def start(self, resume=None):
+        self.stop()
+        HOME.mkdir(parents=True, exist_ok=True)
+        config = HOME / 'mcp.json'
+        config.write_text(json.dumps({'mcpServers': {'win-fast': server_command()}}), encoding='utf-8')
+        events = queue.Queue()
+        with open(HOME / 'claude.err', 'w', encoding='utf-8') as err:
+            proc = subprocess.Popen(stream_command(config, resume), cwd=HOME, stdin=subprocess.PIPE,
+                                    stdout=subprocess.PIPE, stderr=err, text=True, encoding='utf-8',
+                                    errors='replace', creationflags=NO_WINDOW)
+        tied = tie_to_parent(proc)
+        threading.Thread(target=self._read, args=(proc, events), daemon=True, name='win-fast-dot-reader').start()
+        self.proc, self.events = proc, events
+        note(f'engine started pid={proc.pid} resume={bool(resume)} tied={tied}')
+
+    @staticmethod
+    def _read(proc, events):
+        try:
+            for line in proc.stdout:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(event, dict):
+                    events.put(event)
+        except Exception:
+            pass
+        events.put(None)
+
+    def stop(self):
+        proc, self.proc = self.proc, None
+        _kill(proc)
+
+    def ask(self, task, on_answer, on_working):
+        proc, events = self.proc, self.events
+        try:
+            proc.stdin.write(user_line(task))
+            proc.stdin.flush()
+        except (OSError, ValueError, AttributeError):
+            return None
+        deadline = time.monotonic() + TIMEOUT
+        acted = answered = False
+        pending = None
+        pending_t = 0.0
+        while True:
+            try:
+                event = events.get(timeout=0.15)
+            except queue.Empty:
+                now = time.monotonic()
+                if pending and now - pending_t >= ANSWER_WAIT:
+                    on_answer(pending)
+                    pending, answered = None, True
+                if now > deadline:
+                    self.stop()
+                    return False, 'timeout', None
+                continue
+            if event is None:
+                return (False, 'Claude wurde unterbrochen', None) if acted else None
+            kind = event.get('type')
+            if kind == 'result':
+                return result_of(event)
+            if kind not in ('assistant', 'user'):
+                continue
+            acted = True
+            text = final_text(event) if kind == 'assistant' else ''
+            if text:
+                pending, pending_t = text, time.monotonic()
+            else:
+                pending = None
+                if answered:
+                    answered = False
+                    on_working()
+
+
 class Runner:
     def __init__(self, on_change):
         self.tasks = queue.Queue()
         self.job = None
-        self.proc = None
+        self.busy = False
         self.cancelled = False
         self.on_change = on_change
+        self.engine = Engine()
         self.session, self.session_t = load_session()
         threading.Thread(target=self._loop, daemon=True, name='win-fast-dot-runner').start()
 
     def submit(self, task):
-        self.tasks.put(task)
+        self.tasks.put(('task', task))
+
+    def new_chat(self):
+        self.tasks.put(('new', None))
 
     def cancel(self):
-        proc = self.proc
-        if proc and proc.poll() is None:
+        proc = self.engine.proc
+        if self.busy and proc and proc.poll() is None:
             self.cancelled = True
             _kill(proc)
 
-    def reset(self):
-        self.session, self.session_t = None, 0.0
+    def shutdown(self):
+        self.engine.stop()
+
+    def _fresh(self):
+        return self.session if self.session and time.time() - self.session_t < MEMORY else None
+
+    def _warm(self, resume):
         try:
-            (HOME / 'session.json').unlink()
-        except OSError:
-            pass
+            self.engine.start(resume)
+            return True
+        except OSError as exc:
+            note(f'engine start failed: {exc}')
+            return False
+
+    def _set(self, task, state, result=''):
+        self.job = {'task': task, 'state': state, 'result': result, 't': time.monotonic()}
+        self.on_change()
 
     def _loop(self):
+        self._warm(self._fresh())
         while True:
-            task = self.tasks.get()
+            kind, task = self.tasks.get()
+            if kind == 'new':
+                self.session, self.session_t = None, 0.0
+                try:
+                    (HOME / 'session.json').unlink()
+                except OSError:
+                    pass
+                self._warm(None)
+                self._set('/new', 'done', NEW_CHAT)
+                continue
             self.cancelled = False
-            self.job = {'task': task, 'state': 'working', 'result': '', 't': time.monotonic()}
-            self.on_change()
+            self._set(task, 'working')
+            self.busy = True
             ok, result = self._run(task)
+            self.busy = False
             if self.cancelled:
                 ok, result = False, 'stopped'
             state = 'done' if ok else 'error'
             log(task, state, result)
-            self.job = {'task': task, 'state': state, 'result': result, 't': time.monotonic()}
-            self.on_change()
+            self._set(task, state, result)
+            if not self.engine.alive():
+                self._warm(self._fresh())
 
     def _run(self, task):
-        resume = self.session if self.session and time.time() - self.session_t < MEMORY else None
-        ok, text, sid = self._call(task, resume)
-        if resume and not ok and not sid and not self.cancelled:
-            note('resume failed, starting a new session')
-            ok, text, sid = self._call(task, None)
+        if self.session and not self._fresh():
+            self.session = None
+            self._warm(None)
+        elif not self.engine.alive():
+            self._warm(self._fresh())
+
+        def answer(text):
+            if not self.cancelled:
+                self._set(task, 'done', text)
+
+        def working():
+            if not self.cancelled:
+                self._set(task, 'working')
+
+        reply = self.engine.ask(task, answer, working)
+        if reply is None and not self.cancelled:
+            note('engine lost before the task started, opening a new session')
+            self.session = None
+            if self._warm(None):
+                reply = self.engine.ask(task, answer, working)
+        if reply is None:
+            return False, 'stopped' if self.cancelled else 'Claude konnte nicht gestartet werden'
+        ok, text, sid = reply
         if sid:
             self.session, self.session_t = sid, time.time()
             save_session(sid, self.session_t)
         return ok, text
-
-    def _call(self, task, resume):
-        try:
-            HOME.mkdir(parents=True, exist_ok=True)
-            config = HOME / 'mcp.json'
-            config.write_text(json.dumps({'mcpServers': {'win-fast': server_command()}}), encoding='utf-8')
-            self.proc = subprocess.Popen(build_command(config, resume), cwd=HOME, stdin=subprocess.PIPE,
-                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                         encoding='utf-8', errors='replace', creationflags=NO_WINDOW)
-            out, err = self.proc.communicate(task, timeout=TIMEOUT)
-            return parse_result(self.proc.returncode, out, err)
-        except subprocess.TimeoutExpired:
-            _kill(self.proc)
-            return False, 'timeout', None
-        except OSError as exc:
-            return False, str(exc), None
-        finally:
-            self.proc = None
 
 
 def _extend(u32, k32):
@@ -571,9 +720,7 @@ class Dot:
             self.u32.DestroyWindow(self.hwnd)
             return
         if task == '/new':
-            self.runner.reset()
-            self.runner.job = {'task': task, 'state': 'done', 'result': NEW_CHAT, 't': time.monotonic()}
-            self._changed()
+            self.runner.new_chat()
         else:
             self.runner.submit(task)
         self._dismiss()
@@ -924,15 +1071,18 @@ def run():
         return
     dot = Dot()
     msg = wintypes.MSG()
-    while True:
-        while u32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 1):
-            if msg.message == 0x0012:
-                k32.CloseHandle(mutex)
-                return
-            u32.TranslateMessage(ctypes.byref(msg))
-            u32.DispatchMessageW(ctypes.byref(msg))
-        dot.tick()
-        u32.MsgWaitForMultipleObjectsEx(0, None, max(1, int(dot.interval * 1000)), 0x04FF, 0x0004)
+    try:
+        while True:
+            while u32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 1):
+                if msg.message == 0x0012:
+                    k32.CloseHandle(mutex)
+                    return
+                u32.TranslateMessage(ctypes.byref(msg))
+                u32.DispatchMessageW(ctypes.byref(msg))
+            dot.tick()
+            u32.MsgWaitForMultipleObjectsEx(0, None, max(1, int(dot.interval * 1000)), 0x04FF, 0x0004)
+    finally:
+        dot.runner.shutdown()
 
 
 def stop():

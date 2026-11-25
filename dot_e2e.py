@@ -12,6 +12,7 @@ ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
 
 TASK = sys.argv[1] if len(sys.argv) > 1 else 'Öffne den Windows-Rechner'
 WAIT = float(sys.argv[2]) if len(sys.argv) > 2 else 240
+WATCH = sys.argv[3] if len(sys.argv) > 3 else ''
 OUT = Path(__file__).parent / 'test-output'
 LOG = Path(os.environ['APPDATA']) / 'win-fast' / 'dot' / 'tasks.log'
 
@@ -82,15 +83,15 @@ t0 = time.monotonic()
 if u32.GetForegroundWindow() == hwnd:
     send(vk=0x0D)
 u32.SetCursorPos(*away)
-time.sleep(1.5)
-shot()
 result = None
 while time.monotonic() - t0 < WAIT:
+    if WATCH and 'window_seconds' not in report and u32.FindWindowW(None, WATCH):
+        report['window_seconds'] = round(time.monotonic() - t0, 1)
     lines = LOG.read_text(encoding='utf-8').splitlines() if LOG.exists() else []
     if len(lines) > lines_before:
         result = lines[-1].split('\t')
         break
-    time.sleep(0.5)
+    time.sleep(0.1)
 report['seconds'] = round(time.monotonic() - t0, 1)
 report['log'] = result
 time.sleep(0.8)

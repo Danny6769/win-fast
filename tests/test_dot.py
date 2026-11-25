@@ -1,7 +1,8 @@
 import json
+import sys
 
 from win_fast import dot
-from win_fast.dot import TextField, fit, parse_result, pill_rect
+from win_fast.dot import TextField, fit, pill_rect
 
 
 def test_textfield_insert_move_delete():
@@ -70,15 +71,137 @@ def test_fit_adds_ellipsis():
     assert fit('abc', 0, measure) == ''
 
 
-def test_parse_result_variants():
-    out = json.dumps({'type': 'result', 'is_error': False, 'result': 'Rechner\nist offen.', 'session_id': 'abc-1'})
-    assert parse_result(0, out, '') == (True, 'Rechner ist offen.', 'abc-1')
-    out = json.dumps([{'type': 'system'}, {'type': 'result', 'result': 'fertig'}])
-    assert parse_result(0, out, '') == (True, 'fertig', None)
-    out = json.dumps({'type': 'result', 'is_error': True, 'result': 'ging nicht', 'session_id': 'abc-2'})
-    assert parse_result(0, out, '') == (False, 'ging nicht', 'abc-2')
-    assert parse_result(1, '', 'unknown option') == (False, 'unknown option', None)
-    assert parse_result(2, '', '') == (False, 'claude exited with code 2', None)
+def test_stream_events_are_read_correctly():
+    line = json.loads(dot.user_line('öffne den Rechner'))
+    assert line == {'type': 'user', 'message': {'role': 'user', 'content': [{'type': 'text', 'text': 'öffne den Rechner'}]}}
+    said = {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'Der Rechner\nist offen.'}]}}
+    assert dot.final_text(said) == 'Der Rechner ist offen.'
+    acting = {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'Ich klicke.'},
+                                                           {'type': 'tool_use', 'name': 'act'}]}}
+    assert dot.final_text(acting) == ''
+    assert dot.final_text({'type': 'assistant', 'message': {'content': [{'type': 'thinking'}]}}) == ''
+    assert dot.final_text(dict(said, parent_tool_use_id='toolu_1')) == ''
+    assert dot.result_of({'type': 'result', 'subtype': 'success', 'result': ' fertig ', 'session_id': 's1'}) == (True, 'fertig', 's1')
+    assert dot.result_of({'type': 'result', 'is_error': True, 'result': 'ging nicht'}) == (False, 'ging nicht', None)
+    assert dot.result_of({'type': 'result', 'subtype': 'error_max_turns'}) == (False, 'failed', None)
+
+
+FAKE_CLAUDE = r"""
+import json, sys, time
+mode = sys.argv[1]
+if mode == 'dead':
+    sys.exit(3)
+n = 0
+for line in sys.stdin:
+    n += 1
+    task = json.loads(line)['message']['content'][0]['text']
+    def emit(obj):
+        print(json.dumps(obj), flush=True)
+    emit({'type': 'system', 'subtype': 'init'})
+    if mode == 'tools':
+        emit({'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'Ich schaue nach.'}]}})
+        emit({'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'name': 'act'}]}})
+        emit({'type': 'user', 'message': {'content': [{'type': 'tool_result'}]}})
+    if mode == 'crash':
+        emit({'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'name': 'act'}]}})
+        sys.exit(1)
+    emit({'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': f'Antwort {n} auf {task}'}]}})
+    time.sleep(0.9)
+    emit({'type': 'result', 'subtype': 'success', 'result': f'Antwort {n} auf {task}', 'session_id': 'sid-7'})
+"""
+
+
+def fake_engine(tmp_path, monkeypatch, mode):
+    monkeypatch.setattr(dot, 'HOME', tmp_path)
+    monkeypatch.setattr(dot, 'note', lambda *a: None)
+    monkeypatch.setattr(dot, 'tie_to_parent', lambda proc: False)
+    monkeypatch.setattr(dot, 'stream_command', lambda config, resume=None: [sys.executable, '-u', '-c', FAKE_CLAUDE, mode])
+    engine = dot.Engine()
+    engine.start()
+    return engine
+
+
+def test_engine_keeps_one_process_for_several_tasks(tmp_path, monkeypatch):
+    engine = fake_engine(tmp_path, monkeypatch, 'plain')
+    try:
+        early, back = [], []
+        pid = engine.proc.pid
+        assert engine.ask('eins', early.append, lambda: back.append(1)) == (True, 'Antwort 1 auf eins', 'sid-7')
+        assert engine.ask('zwei', early.append, lambda: back.append(1)) == (True, 'Antwort 2 auf zwei', 'sid-7')
+        assert early == ['Antwort 1 auf eins', 'Antwort 2 auf zwei'] and not back
+        assert engine.alive() and engine.proc.pid == pid
+    finally:
+        engine.stop()
+
+
+def test_engine_does_not_show_narration_before_tool_calls_as_answer(tmp_path, monkeypatch):
+    engine = fake_engine(tmp_path, monkeypatch, 'tools')
+    try:
+        early = []
+        assert engine.ask('eins', early.append, lambda: None)[1] == 'Antwort 1 auf eins'
+        assert early == ['Antwort 1 auf eins']
+    finally:
+        engine.stop()
+
+
+def test_engine_reports_lost_process(tmp_path, monkeypatch):
+    engine = fake_engine(tmp_path, monkeypatch, 'dead')
+    assert engine.ask('eins', lambda text: None, lambda: None) is None
+    engine = fake_engine(tmp_path, monkeypatch, 'crash')
+    assert engine.ask('eins', lambda text: None, lambda: None) == (False, 'Claude wurde unterbrochen', None)
+    engine.stop()
+
+
+class StubEngine:
+    def __init__(self, replies):
+        self.replies, self.starts, self.running = replies, [], False
+
+    def alive(self):
+        return self.running
+
+    def start(self, resume=None):
+        self.starts.append(resume)
+        self.running = True
+
+    def ask(self, task, on_answer, on_working):
+        reply = self.replies.pop(0)
+        if reply is None:
+            self.running = False
+        return reply
+
+
+def make_runner(tmp_path, monkeypatch, replies):
+    monkeypatch.setattr(dot, 'HOME', tmp_path)
+    monkeypatch.setattr(dot, 'note', lambda *a: None)
+    runner = dot.Runner.__new__(dot.Runner)
+    runner.engine = StubEngine(replies)
+    runner.session, runner.session_t, runner.cancelled, runner.busy = None, 0.0, False, False
+    runner.job, runner.on_change = None, lambda: None
+    return runner
+
+
+def test_runner_remembers_session_and_restarts_lost_engine(tmp_path, monkeypatch):
+    runner = make_runner(tmp_path, monkeypatch, [(True, 'eins', 'sid-1'), None, (True, 'drei', 'sid-2')])
+    assert runner._run('a') == (True, 'eins')
+    assert runner.engine.starts == [None] and dot.load_session()[0] == 'sid-1'
+    assert runner._run('b') == (True, 'drei')
+    assert runner.engine.starts == [None, None] and runner.session == 'sid-2'
+
+
+def test_runner_starts_new_session_after_memory_expired(tmp_path, monkeypatch):
+    runner = make_runner(tmp_path, monkeypatch, [(True, 'ok', 'sid-9')])
+    runner.engine.running = True
+    runner.session, runner.session_t = 'alt', 1.0
+    assert runner._run('a') == (True, 'ok')
+    assert runner.engine.starts == [None] and runner.session == 'sid-9'
+
+
+def test_cancelled_task_is_not_retried(tmp_path, monkeypatch):
+    runner = make_runner(tmp_path, monkeypatch, [None])
+    runner.engine.running = True
+    runner.cancelled = True
+    assert runner._run('a') == (False, 'stopped')
+    assert runner.engine.starts == []
 
 
 def test_wrap_breaks_words_and_limits_lines():
@@ -105,28 +228,15 @@ def test_session_is_remembered_until_memory_expires(tmp_path, monkeypatch):
     assert dot.load_session() == (None, 0.0)
 
 
-def test_runner_resumes_session_and_falls_back(tmp_path, monkeypatch):
-    monkeypatch.setattr(dot, 'HOME', tmp_path)
-    calls = []
-    replies = [(True, 'eins', 'sid-1'), (False, 'No conversation found', None), (True, 'drei', 'sid-2')]
-    runner = dot.Runner.__new__(dot.Runner)
-    runner.session, runner.session_t, runner.cancelled = None, 0.0, False
-    runner._call = lambda task, resume: (calls.append(resume), replies.pop(0))[1]
-    assert runner._run('a') == (True, 'eins')
-    assert runner._run('b') == (True, 'drei')
-    assert calls == [None, 'sid-1', None]
-    assert runner.session == 'sid-2' and dot.load_session()[0] == 'sid-2'
-    runner.reset()
-    assert runner.session is None and dot.load_session() == (None, 0.0)
-
-
-def test_build_command_limits_tools_and_reads_prompt_from_stdin(tmp_path):
-    cmd = dot.build_command(tmp_path / 'mcp.json')
-    assert cmd[1] == '-p'
+def test_stream_command_limits_tools_and_can_resume(tmp_path):
+    cmd = dot.stream_command(tmp_path / 'mcp.json')
+    assert cmd[1] == '-p' and '--verbose' in cmd
+    assert cmd[cmd.index('--input-format') + 1] == 'stream-json'
+    assert cmd[cmd.index('--output-format') + 1] == 'stream-json'
     assert cmd[cmd.index('--allowedTools') + 1] == 'mcp__win-fast'
     assert '--strict-mcp-config' in cmd
     assert cmd[cmd.index('--mcp-config') + 1] == str(tmp_path / 'mcp.json')
     assert not any('skip-permissions' in part for part in cmd)
     assert cmd[-2] == '--append-system-prompt' and '--resume' not in cmd
-    resumed = dot.build_command(tmp_path / 'mcp.json', 'sid-1')
+    resumed = dot.stream_command(tmp_path / 'mcp.json', 'sid-1')
     assert resumed[resumed.index('--resume') + 1] == 'sid-1' and resumed[-2] == '--append-system-prompt'

@@ -13,11 +13,17 @@ ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
 from win_fast import dot
 
 OUT = Path(__file__).parent / 'test-output'
-FAKE = ("import sys,time,json; sys.stdin.read(); time.sleep(2.2); "
-        "print(json.dumps({'type':'result','is_error':False,'session_id':'preview','result':"
-        "'Der Rechner ist offen und zeigt 144. Ich habe 12 mal 12 ueber die Tasten eingegeben und das Ergebnis "
-        "abgelesen. Soll ich das Fenster wieder schliessen oder weiterrechnen?'}))")
-dot.build_command = lambda config, resume=None: [sys.executable, '-c', FAKE]
+ANSWER = ('Der Rechner ist offen und zeigt 144. Ich habe 12 mal 12 ueber die Tasten eingegeben und das Ergebnis '
+          'abgelesen. Soll ich das Fenster wieder schliessen oder weiterrechnen?')
+FAKE = f"""
+import json, sys, time
+for line in sys.stdin:
+    time.sleep(2.0)
+    print(json.dumps({{'type': 'assistant', 'message': {{'content': [{{'type': 'text', 'text': {ANSWER!r}}}]}}}}), flush=True)
+    time.sleep(1.5)
+    print(json.dumps({{'type': 'result', 'subtype': 'success', 'session_id': 'preview', 'result': {ANSWER!r}}}), flush=True)
+"""
+dot.stream_command = lambda config, resume=None: [sys.executable, '-u', '-c', FAKE]
 dot.log = lambda *a: None
 dot.note = lambda *a: None
 dot.save_session = lambda *a: None
