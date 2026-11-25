@@ -14,7 +14,9 @@ INSTRUCTIONS = """Fast Windows desktop control. Work in as few calls as possible
 6. Permission popups (notifications, location, camera) are auto-blocked and cookie banners are auto-rejected (only necessary cookies); such actions show up as 'auto:' lines. Do not add steps for them.
 7. Mark steps that may legitimately not apply with "optional": true so the run continues.
 8. When a step fails, act returns hints (similar element names, open dialogs, focus) and a screenshot of the window. Do NOT resend the plan: call act_resume(fix=[corrected step(s)]) and the remaining steps continue automatically.
-9. When a sequence worked and may be repeated, pass record_as (and params) to act so it is stored as a macro."""
+9. When a sequence worked and may be repeated, pass record_as (and params) to act so it is stored as a macro.
+10. Do not use sleep to wait for an app, page or dialog. click, type and invoke already wait up to 2 s for their target; for anything slower put a wait_for with a timeout in front. sleep is only for short animations, and a sleep above 1 s ends early once the screen stops changing.
+11. Named windows are found instantly; prefer wait_for or the element list in the act result over a screenshot to check a result."""
 
 mcp = MCPServer('win-fast', instructions=INSTRUCTIONS)
 RO = ToolAnnotations(readOnlyHint=True)
@@ -153,7 +155,7 @@ def act(steps: list[dict], window: str = 'focused', tree_after: bool = True,
         record_as: str = '', params: dict[str, str] | None = None, screenshot_on_fail: bool = True):
     """Run many steps in ONE call, stopping at the first failure (steps with "optional": true are skipped instead). Steps:
 {"click"|"dclick"|"rclick": target} (the user's mouse pointer returns to where it was; add "stay": true to leave it on the target, e.g. for hover menus), {"invoke": target} (no mouse), {"expand": target} (open a dropdown/split button without triggering it), {"type": "text", "into": target, "clear": true},
-{"key": "ctrl+s"}, {"wait_for": {"name": "...", "type": "Button", "timeout": 5, "window": "..."}}, {"sleep": 0.5}, {"focus": "title"},
+{"key": "ctrl+s"}, {"wait_for": {"name": "...", "type": "Button", "timeout": 5, "window": "..."}} (use this to wait for loading), {"sleep": 0.5} (short animations only), {"focus": "title"},
 {"run": "notepad", "args": "..."} (app, file or URI; afterwards window "$new" means the window it opened).
 target = id from ui_tree | selector {"name","type","aid","index","window"} | list of selectors (first match wins) | [x,y].
 wait_for also takes a list of {name,type,window,timeout} (first that appears wins).

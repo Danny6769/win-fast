@@ -193,19 +193,42 @@ def window_pid(handle):
     return pid.value
 
 
+def cloaked(handle):
+    value = wintypes.DWORD()
+    try:
+        ctypes.windll.dwmapi.DwmGetWindowAttribute(wintypes.HWND(handle), 14, ctypes.byref(value), ctypes.sizeof(value))
+    except Exception:
+        return False
+    return bool(value.value)
+
+
+def titled_windows():
+    return [w for w in _top_windows() if w[1] and w[2] > 0 and not cloaked(w[0])]
+
+
 def sibling_windows(root):
-    pid = window_pid(root.NativeWindowHandle)
+    own = root.NativeWindowHandle
+    pid = window_pid(own)
     out = []
-    for c in auto().GetRootControl().GetChildren():
-        h = c.NativeWindowHandle
-        if h and h != root.NativeWindowHandle and window_pid(h) == pid:
-            out.append(c)
+    for w in _top_windows():
+        if w[0] != own and w[2] > 0 and window_pid(w[0]) == pid:
+            try:
+                out.append(auto().ControlFromHandle(w[0]))
+            except Exception:
+                pass
     return out
 
 
 def pick_window(needle):
     a = auto()
     fg = a.GetForegroundWindow()
+    fast = titled_windows()
+    i = choose([w[1] for w in fast], needle, next((n for n, w in enumerate(fast) if w[0] == fg), None))
+    if i is not None:
+        try:
+            return a.ControlFromHandle(fast[i][0])
+        except Exception:
+            pass
     if fg:
         try:
             fgc = a.ControlFromHandle(fg)

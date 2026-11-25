@@ -58,9 +58,9 @@ def test_textfield_surrogate_pair_and_limit():
 
 
 def test_pill_rect_anchored_bottom_right():
-    assert pill_rect(0, 1000, 800, 14, 380, 42) == (986, 786, 1000, 800)
-    assert pill_rect(1, 1000, 800, 14, 380, 42) == (620, 758, 1000, 800)
-    x0, y0, x1, y1 = pill_rect(1.02, 1000, 800, 14, 380, 42)
+    assert pill_rect(0, 1000, 800, 26, 13, 380, 42) == (974, 787, 1000, 800)
+    assert pill_rect(1, 1000, 800, 26, 13, 380, 42) == (620, 758, 1000, 800)
+    x0, y0, x1, y1 = pill_rect(1.02, 1000, 800, 26, 13, 380, 42)
     assert x0 < 620 and y0 == 758 and (x1, y1) == (1000, 800)
 
 
@@ -155,6 +155,7 @@ def test_engine_reports_lost_process(tmp_path, monkeypatch):
 class StubEngine:
     def __init__(self, replies):
         self.replies, self.starts, self.running = replies, [], False
+        self.context, self.compacted, self.asked = 0, None, []
 
     def alive(self):
         return self.running
@@ -164,6 +165,9 @@ class StubEngine:
         self.running = True
 
     def ask(self, task, on_answer, on_working):
+        self.asked.append(task)
+        if task == '/compact':
+            self.compacted = {'post_tokens': 9000, 'duration_ms': 10}
         reply = self.replies.pop(0)
         if reply is None:
             self.running = False
@@ -177,6 +181,7 @@ def make_runner(tmp_path, monkeypatch, replies):
     runner.engine = StubEngine(replies)
     runner.session, runner.session_t, runner.cancelled, runner.busy = None, 0.0, False, False
     runner.job, runner.on_change = None, lambda: None
+    runner.last_task, runner.restarted, runner.compact_retry = 0.0, False, 0.0
     return runner
 
 
@@ -213,9 +218,9 @@ def test_wrap_breaks_words_and_limits_lines():
 
 
 def test_peek_seconds_grows_with_answer_length():
-    assert dot.peek_seconds('ok') == 5.0
-    assert dot.peek_seconds('x' * 160) == 13.0
-    assert dot.peek_seconds('x' * 5000) == 20.0
+    assert dot.peek_seconds('ok') == 3.5
+    assert dot.peek_seconds('x' * 160) == 10.5
+    assert dot.peek_seconds('x' * 5000) == 12.0
 
 
 def test_session_is_remembered_until_memory_expires(tmp_path, monkeypatch):
@@ -240,3 +245,90 @@ def test_stream_command_limits_tools_and_can_resume(tmp_path):
     assert cmd[-2] == '--append-system-prompt' and '--resume' not in cmd
     resumed = dot.stream_command(tmp_path / 'mcp.json', 'sid-1')
     assert resumed[resumed.index('--resume') + 1] == 'sid-1' and resumed[-2] == '--append-system-prompt'
+
+
+def test_context_is_read_from_main_assistant_messages():
+    usage = {'input_tokens': 10, 'cache_creation_input_tokens': 200, 'cache_read_input_tokens': 48000}
+    assert dot.context_of({'type': 'assistant', 'message': {'usage': usage}}) == 48210
+    assert dot.context_of({'type': 'assistant', 'parent_tool_use_id': 't1', 'message': {'usage': usage}}) == 0
+    assert dot.context_of({'type': 'assistant', 'message': {}}) == 0
+
+
+def test_compact_waits_for_idle_unless_restarted_or_huge():
+    small, mid, huge = dot.COMPACT_MIN - 1, dot.COMPACT_MIN + 1, dot.COMPACT_MAX + 1
+    assert not dot.compact_due(small, 10 ** 6, True)
+    assert not dot.compact_due(mid, dot.COMPACT_IDLE - 1, False)
+    assert dot.compact_due(mid, dot.COMPACT_IDLE + 1, False)
+    assert dot.compact_due(mid, dot.COMPACT_SOON + 1, True)
+    assert dot.compact_due(huge, dot.COMPACT_SOON + 1, False)
+    assert not dot.compact_due(huge, dot.COMPACT_SOON - 1, False)
+
+
+def test_runner_compacts_when_idle_and_keeps_session(tmp_path, monkeypatch):
+    runner = make_runner(tmp_path, monkeypatch, [(True, 'finished', None)])
+    runner.engine.running = True
+    runner.engine.context = dot.COMPACT_MIN + 5
+    runner.session, runner.session_t = 'sid-1', 5.0
+    runner.last_task = -10 ** 6
+    runner._compact()
+    assert runner.engine.asked == ['/compact']
+    assert runner.session == 'sid-1' and dot.saved_context() == 0
+    runner.engine.context = dot.COMPACT_MIN - 5
+    runner._compact()
+    assert runner.engine.asked == ['/compact']
+
+
+def test_failed_compact_is_not_repeated_immediately(tmp_path, monkeypatch):
+    runner = make_runner(tmp_path, monkeypatch, [(False, 'failed', None)])
+    runner.engine.running = True
+    runner.engine.context = dot.COMPACT_MIN + 5
+    runner.last_task = -10 ** 6
+    runner._compact()
+    runner._compact()
+    assert runner.engine.asked == ['/compact']
+
+
+def test_small_tasks_skip_the_vault_and_vault_is_readable(tmp_path, monkeypatch):
+    monkeypatch.setattr(dot, 'VAULT', str(tmp_path))
+    cmd = dot.stream_command(tmp_path / 'mcp.json')
+    assert cmd[cmd.index('--add-dir') + 1] == str(tmp_path)
+    prompt = cmd[-1]
+    assert 'act immediately' in prompt and 'Do not read the vault' in prompt
+    assert 'do not understand what the user means' in prompt and 'VAULT:' in prompt
+    assert str(tmp_path) + '/INDEX.md' in prompt
+    monkeypatch.setattr(dot, 'VAULT', str(tmp_path / 'gibt-es-nicht'))
+    assert '--add-dir' not in dot.stream_command(tmp_path / 'mcp.json')
+
+
+def test_vault_line_is_split_from_the_answer():
+    assert dot.split_vault('Der Rechner ist offen.') == ('Der Rechner ist offen.', '')
+    assert dot.split_vault('Erledigt. VAULT: Glanz am Cursor passt, Thema win-fast.') == ('Erledigt.', 'Glanz am Cursor passt, Thema win-fast.')
+    assert dot.split_vault('VAULT: nur eine Notiz') == ('Notiert.', 'nur eine Notiz')
+    assert dot.split_vault('Datei MYVAULT: nein') == ('Datei MYVAULT: nein', '')
+    assert dot.split_vault('Leer. VAULT:') == ('Leer. VAULT:', '')
+
+
+class StubScribe:
+    def __init__(self):
+        self.items = []
+
+    def submit(self, task, answer, memo):
+        self.items.append((task, answer, memo))
+
+
+def test_runner_hides_vault_line_and_keeps_memo_for_the_writer(tmp_path, monkeypatch):
+    runner = make_runner(tmp_path, monkeypatch, [(True, 'Passt. VAULT: Glanz abgenommen.', 'sid-1'), (False, 'Fehler. VAULT: nichts', 'sid-1')])
+    assert runner._run('glanz passt') == (True, 'Passt.')
+    assert runner.memo == 'Glanz abgenommen.'
+    assert runner._run('zweite') == (False, 'Fehler.')
+    assert runner.memo == ''
+
+
+def test_scribe_can_only_edit_inside_the_vault(tmp_path):
+    cmd = dot.scribe_command()
+    assert cmd[cmd.index('--permission-mode') + 1] == 'acceptEdits'
+    allowed = cmd[cmd.index('--allowedTools') + 1:cmd.index('--append-system-prompt')]
+    assert allowed == ['Read', 'Glob', 'Grep']
+    assert '--strict-mcp-config' in cmd and not any('bypass' in part or 'skip-permissions' in part for part in cmd)
+    prompt = dot.scribe_prompt('glanz passt', 'Passt.', 'Glanz abgenommen.')
+    assert 'glanz passt' in prompt and 'Festzuhalten: Glanz abgenommen.' in prompt

@@ -14,6 +14,8 @@ KEYS = {'ctrl': 0x11, 'control': 0x11, 'alt': 0x12, 'shift': 0x10, 'win': 0x5B,
         'home': 0x24, 'end': 0x23, 'pageup': 0x21, 'pagedown': 0x22, 'apps': 0x5D,
         **{f'f{i}': 0x6F + i for i in range(1, 13)}}
 PROGRESS = None
+SMART_SLEEP = os.environ.get('WIN_FAST_SMART_SLEEP', '1') != '0'
+QUIET = 0.9
 MODIFIERS = frozenset({0x11, 0x12, 0x10, 0x5B})
 CLICKS = frozenset({'click', 'dclick', 'rclick'})
 OPS = frozenset(CLICKS | {'type', 'key', 'invoke', 'expand', 'wait_for', 'sleep', 'focus', 'run'})
@@ -250,6 +252,43 @@ def expand(target):
     return 'ExpandCollapse.Expand'
 
 
+def window_signature():
+    try:
+        from PIL import ImageGrab
+        u32 = ctypes.windll.user32
+        h = u32.GetForegroundWindow()
+        r = wintypes.RECT()
+        if not h or not u32.GetWindowRect(h, ctypes.byref(r)) or r.right - r.left < 8 or r.bottom - r.top < 8:
+            return None
+        img = ImageGrab.grab(bbox=(r.left, r.top, r.right, r.bottom), all_screens=True)
+        return img.convert('L').resize((64, 40)).tobytes()
+    except Exception:
+        return None
+
+
+def differs(a, b):
+    return a is None or b is None or len(a) != len(b) or any(abs(x - y) > 8 for x, y in zip(a, b))
+
+
+def settle(seconds, signature=window_signature, clock=time.monotonic, pause=time.sleep):
+    if not SMART_SLEEP or seconds <= 1.0:
+        pause(seconds)
+        return seconds, False
+    start = clock()
+    last = signature()
+    stable = start
+    while True:
+        pause(0.15)
+        now = clock()
+        if now - start >= seconds:
+            return seconds, False
+        cur = signature()
+        if differs(cur, last):
+            stable, last = now, cur
+        elif now - stable >= QUIET and now - start >= 1.0:
+            return now - start, True
+
+
 def _quote(s):
     return '"' + s.replace('"', '') + '"'
 
@@ -302,8 +341,8 @@ def run_step(step, op):
         type_text(v)
         return f'type {len(v)} chars'
     if op == 'sleep':
-        time.sleep(v)
-        return f'sleep {v:g}s'
+        took, early = settle(v)
+        return f'sleep {v:g}s' + (f' (screen settled after {took:.1f}s)' if early else '')
     if op == 'focus':
         return 'focus ' + uia.focus_window(v)
     if op == 'run':

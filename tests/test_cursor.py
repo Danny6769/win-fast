@@ -71,3 +71,82 @@ def test_glide_time_and_start_point():
     assert cursor.start_point((5, 5), 9.0, 10.0, (1, 1)) == (1, 1)
     assert cursor.start_point(None, 0.0, 10.0, (1, 1)) == (1, 1)
     assert cursor.ease(0) == 0 and cursor.ease(1) == pytest.approx(1) and cursor.ease(0.5) == pytest.approx(0.5)
+
+
+def test_shine_sweeps_once_per_period():
+    assert cursor.shine_progress(0) == 0
+    assert cursor.shine_progress(cursor.SHINE_TIME / 2) == pytest.approx(0.5)
+    assert cursor.shine_progress(cursor.SHINE_TIME + 0.1) is None
+    assert cursor.shine_progress(cursor.SHINE_EVERY + cursor.SHINE_TIME / 2) == pytest.approx(0.5)
+
+
+class FakeClock:
+    def __init__(self, frames):
+        self.now, self.frames, self.calls = 0.0, frames, 0
+
+    def clock(self):
+        return self.now
+
+    def pause(self, seconds):
+        self.now += seconds
+
+    def signature(self):
+        frame = self.frames[min(self.calls, len(self.frames) - 1)]
+        self.calls += 1
+        return frame
+
+
+def run_settle(seconds, frames, monkeypatch, smart=True):
+    monkeypatch.setattr(actions, 'SMART_SLEEP', smart)
+    fake = FakeClock(frames)
+    took, early = actions.settle(seconds, fake.signature, fake.clock, fake.pause)
+    return round(took, 2), early, round(fake.now, 2)
+
+
+def test_long_sleep_ends_when_screen_is_quiet(monkeypatch):
+    quiet = bytes(16)
+    took, early, _ = run_settle(3, [quiet], monkeypatch)
+    assert early and 1.0 <= took <= 1.2
+
+
+def test_sleep_runs_full_time_while_screen_changes(monkeypatch):
+    frames = [bytes([i * 20 % 250]) * 16 for i in range(40)]
+    assert run_settle(3, frames, monkeypatch)[:2] == (3, False)
+
+
+def test_sleep_waits_for_quiet_after_a_change(monkeypatch):
+    busy, quiet = bytes([200]) * 16, bytes(16)
+    frames = [busy, bytes([90]) * 16, bytes([10]) * 16, bytes([120]) * 16, quiet]
+    took, early, _ = run_settle(3, frames, monkeypatch)
+    assert early and took >= 0.6 + actions.QUIET - 0.01
+
+
+def test_short_or_disabled_sleep_is_plain(monkeypatch):
+    assert run_settle(0.5, [bytes(16)], monkeypatch) == (0.5, False, 0.5)
+    assert run_settle(3, [bytes(16)], monkeypatch, smart=False) == (3, False, 3)
+    assert run_settle(3, [None], monkeypatch)[:2] == (3, False)
+
+
+def test_small_pixel_noise_is_not_a_change():
+    assert not actions.differs(bytes([100]) * 16, bytes([106]) * 16)
+    assert actions.differs(bytes([100]) * 16, bytes([100] * 15 + [140]))
+    assert actions.differs(None, bytes(16)) and actions.differs(bytes(4), bytes(16))
+
+
+def test_named_window_is_chosen_from_titles_without_ui_walk(monkeypatch):
+    class Auto:
+        def GetForegroundWindow(self):
+            return 30
+
+        def ControlFromHandle(self, handle):
+            return ('control', handle)
+
+        def GetRootControl(self):
+            raise AssertionError('slow UI walk must not run when a title matches')
+
+    monkeypatch.setattr(uia, 'auto', lambda: Auto())
+    monkeypatch.setattr(uia, 'titled_windows', lambda: [(10, 'Rechner', 5, False, False), (20, 'WhatsApp', 5, False, False),
+                                                        (30, 'Claude', 5, False, False), (40, 'WhatsApp Web - Brave', 5, False, False)])
+    assert uia.pick_window('whatsapp') == ('control', 20)
+    assert uia.pick_window('Brave') == ('control', 40)
+    assert uia.pick_window('clau') == ('control', 30)

@@ -6,13 +6,16 @@ import threading
 import time
 from ctypes import wintypes
 
-from .overlay import BITMAPINFOHEADER, BLENDFUNCTION, FONT, SS, WNDCLASSEXW, _api
+from .overlay import BITMAPINFOHEADER, BLENDFUNCTION, SS, WNDCLASSEXW, _api
 
 ENABLED = os.environ.get('WIN_FAST_CURSOR', '1') != '0'
 GLIDE = float(os.environ.get('WIN_FAST_CURSOR_GLIDE', '0.14'))
 DWELL = 0.03
-LABEL = 'Claude'
-COLOR = (48, 209, 88)
+LIGHT = (240, 240, 244)
+BODY = (10, 10, 12)
+SHEEN = (66, 66, 74)
+SHINE_EVERY = 1.9
+SHINE_TIME = 0.65
 ARROW = ((0, 0), (0, 16.5), (4.4, 12.6), (7.4, 19.3), (10.3, 18.0), (7.4, 11.5), (12.6, 11.5))
 
 _q = queue.Queue()
@@ -33,6 +36,11 @@ def glide_time(dist):
     return GLIDE * max(0.45, min(1.0, dist / 500))
 
 
+def shine_progress(elapsed):
+    t = elapsed % SHINE_EVERY
+    return t / SHINE_TIME if t < SHINE_TIME else None
+
+
 def start_point(last, gone_at, now, real):
     if last and (not gone_at or now < gone_at):
         return last
@@ -47,7 +55,6 @@ def real_pos():
 
 class Ghost:
     def __init__(self):
-        from PIL import ImageFont
         self.u32, self.g32, self.k32 = _api()
         self.u32.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
         try:
@@ -58,19 +65,17 @@ class Ghost:
             dpi = self.u32.GetDpiForSystem()
         except Exception:
             dpi = 96
-        s = self.s = dpi / 96
-        self.m = round(26 * s)
-        self.font = ImageFont.truetype(FONT, round(11.5 * s) * SS)
-        self.tag_w = self.font.getlength(LABEL) / SS + 17 * s
-        self.W = max(2 * self.m, round(self.m + 12 * s + self.tag_w + 6 * s))
-        self.H = max(2 * self.m, round(self.m + 17 * s + 21 * s + 6 * s))
-        self.sprite = self._sprite()
+        self.s = dpi / 96
+        self.m = round(26 * self.s)
+        self.W = self.H = 2 * self.m
+        self.sprite, self.mask = self._sprite()
         self.pos = self.src = self.dst = (0.0, 0.0)
         self.t0 = 0.0
         self.dur = 0.0
         self.alpha = 0.0
         self.phase = 'hidden'
         self.phase_t = 0.0
+        self.shine_t = 0.0
         self.hide_at = None
         self.pulse_t = None
         self.pulse_pending = False
@@ -95,21 +100,37 @@ class Ghost:
         self.g32.SelectObject(self.mem, self.bmp)
 
     def _sprite(self):
-        from PIL import Image, ImageDraw
+        from PIL import Image, ImageChops, ImageDraw, ImageFilter
         s, ss = self.s, SS
         u = s * ss
-        img = Image.new('RGBA', (self.W * ss, self.H * ss), (0, 0, 0, 0))
-        d = ImageDraw.Draw(img)
+        size = (self.W * ss, self.H * ss)
         o = self.m * ss
         pts = [(o + x * u, o + y * u) for x, y in ARROW]
-        d.polygon(pts, fill=COLOR + (255,))
-        d.line(pts + [pts[0], pts[1]], fill=(8, 8, 10, 255), width=max(1, round(1.5 * u)), joint='curve')
-        x0, y0 = o + 12 * u, o + 17 * u
-        x1, y1 = x0 + self.tag_w * ss, y0 + 20 * u
-        d.rounded_rectangle([x0, y0, x1, y1], radius=10 * u, fill=(8, 8, 10, 238),
-                            outline=(255, 255, 255, 32), width=max(1, round(0.8 * u)))
-        d.text(((x0 + x1) / 2, (y0 + y1) / 2), LABEL, font=self.font, fill=(255, 255, 255, 255), anchor='mm')
-        return img.reduce(ss)
+        mask = Image.new('L', size, 0)
+        ImageDraw.Draw(mask).polygon(pts, fill=255)
+        shadow = Image.new('RGBA', size, (0, 0, 0, 0))
+        ImageDraw.Draw(shadow).polygon([(x, y + 1.6 * u) for x, y in pts], fill=(0, 0, 0, 130))
+        img = shadow.filter(ImageFilter.GaussianBlur(2.2 * u))
+        halo = Image.new('RGBA', size, (0, 0, 0, 0))
+        ImageDraw.Draw(halo).polygon(pts, fill=LIGHT + (120,))
+        img.alpha_composite(halo.filter(ImageFilter.GaussianBlur(2.6 * u)))
+        body = Image.new('RGBA', size, (0, 0, 0, 0))
+        bd = ImageDraw.Draw(body)
+        top, bottom = o, o + 19.3 * u
+        for y in range(int(top), int(bottom) + 1):
+            k = (y - top) / (bottom - top)
+            c = tuple(round(a + (b - a) * k) for a, b in zip(SHEEN, BODY))
+            bd.line([(0, y), (size[0], y)], fill=c + (255,))
+        body.putalpha(mask)
+        img.alpha_composite(body)
+        gloss = Image.new('RGBA', size, (0, 0, 0, 0))
+        ImageDraw.Draw(gloss).polygon([pts[0], (o + 0.0 * u, o + 9.5 * u), (o + 6.2 * u, o + 6.2 * u)],
+                                      fill=(255, 255, 255, 64))
+        gloss.putalpha(ImageChops.multiply(gloss.getchannel('A'), mask))
+        img.alpha_composite(gloss.filter(ImageFilter.GaussianBlur(0.8 * u)))
+        ImageDraw.Draw(img).line(pts + [pts[0], pts[1]], fill=(226, 226, 232, 255), width=max(1, round(1.1 * u)),
+                                 joint='curve')
+        return img.reduce(ss), mask.reduce(ss)
 
     def goto(self, x, y, dur):
         now = time.monotonic()
@@ -119,6 +140,7 @@ class Ghost:
             self.u32.GetCursorPos(ctypes.byref(pt))
             self.pos = (float(pt.x), float(pt.y))
             self.phase, self.phase_t = 'showing', now
+            self.shine_t = now
             self.u32.SetWindowPos(self.hwnd, wintypes.HWND(-1), int(self.pos[0]) - self.m, int(self.pos[1]) - self.m,
                                   self.W, self.H, 0x0010 | 0x0040)
         elif self.phase == 'hiding':
@@ -134,7 +156,7 @@ class Ghost:
         if self.dur > 0:
             self.pulse_pending = True
         else:
-            self.pulse_t = time.monotonic()
+            self.pulse_t = self.shine_t = time.monotonic()
 
     def clear(self):
         self.phase = 'hidden'
@@ -159,7 +181,7 @@ class Ghost:
                 self.dur = 0.0
         if self.dur <= 0 and self.pulse_pending:
             self.pulse_pending = False
-            self.pulse_t = now
+            self.pulse_t = self.shine_t = now
         if self.phase == 'showing':
             t = min(1.0, (now - self.phase_t) / 0.12)
             self.alpha = t
@@ -176,9 +198,26 @@ class Ghost:
         self.render(now)
         return True
 
+    def _shine(self, now):
+        from PIL import Image, ImageChops, ImageDraw, ImageFilter
+        t = shine_progress(now - self.shine_t)
+        if t is None:
+            return None
+        s = self.s
+        d = self.m + (-5 + 27 * t) * s
+        reach = 26 * s
+        band = Image.new('L', (self.W, self.H), 0)
+        ImageDraw.Draw(band).line([(d - reach, d + reach), (d + reach, d - reach)], fill=230, width=max(2, round(4.5 * s)))
+        band = ImageChops.multiply(band.filter(ImageFilter.GaussianBlur(1.6 * s)), self.mask)
+        layer = Image.new('RGBA', (self.W, self.H), (255, 255, 255, 0))
+        layer.putalpha(band)
+        return layer
+
     def render(self, now):
         from PIL import Image, ImageChops, ImageDraw
         img = self.sprite
+        shine = self._shine(now)
+        ring = None
         if self.pulse_t is not None:
             t = (now - self.pulse_t) / 0.4
             if t >= 1:
@@ -191,11 +230,16 @@ class Ghost:
                 e = 1 - (1 - t) ** 3
                 r = (5 + 18 * e) * s * ss
                 c = size / 2
-                d.ellipse([c - r, c - r, c + r, c + r], fill=COLOR + (round(70 * (1 - t)),),
-                          outline=COLOR + (round(235 * (1 - t)),), width=max(1, round(2.2 * s * ss)))
-                img = Image.new('RGBA', (self.W, self.H), (0, 0, 0, 0))
-                img.alpha_composite(ring.reduce(ss), (0, 0))
-                img.alpha_composite(self.sprite)
+                d.ellipse([c - r, c - r, c + r, c + r], fill=LIGHT + (round(46 * (1 - t)),),
+                          outline=LIGHT + (round(235 * (1 - t)),), width=max(1, round(1.8 * s * ss)))
+                ring = ring.reduce(ss)
+        if shine is not None or ring is not None:
+            img = Image.new('RGBA', (self.W, self.H), (0, 0, 0, 0))
+            if ring is not None:
+                img.alpha_composite(ring)
+            img.alpha_composite(self.sprite)
+            if shine is not None:
+                img.alpha_composite(shine)
         r_, g_, b_, a_ = img.split()
         r_, g_, b_ = (ImageChops.multiply(c, a_) for c in (r_, g_, b_))
         data = Image.merge('RGBA', (b_, g_, r_, a_)).tobytes()

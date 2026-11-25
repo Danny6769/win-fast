@@ -17,7 +17,12 @@ from .overlay import BITMAPINFOHEADER, BLENDFUNCTION, FONT, SS, WNDCLASSEXW, _ap
 CLASS = 'winfast_dot'
 MODEL = os.environ.get('WIN_FAST_DOT_MODEL', 'sonnet')
 TIMEOUT = float(os.environ.get('WIN_FAST_DOT_TIMEOUT', '900'))
-MEMORY = float(os.environ.get('WIN_FAST_DOT_MEMORY_MIN', '45')) * 60
+MEMORY = float(os.environ.get('WIN_FAST_DOT_MEMORY_MIN', '10080')) * 60
+COMPACT_MIN = int(os.environ.get('WIN_FAST_DOT_COMPACT_MIN', '80000'))
+COMPACT_MAX = int(os.environ.get('WIN_FAST_DOT_COMPACT_MAX', '140000'))
+COMPACT_IDLE = float(os.environ.get('WIN_FAST_DOT_COMPACT_IDLE', '180'))
+COMPACT_SOON = float(os.environ.get('WIN_FAST_DOT_COMPACT_SOON', '20'))
+VAULT = os.environ.get('WIN_FAST_DOT_VAULT', 'C:/Users/fortd/work/Insta/vault')
 HOME = Path(os.environ.get('APPDATA') or Path.home()) / 'win-fast' / 'dot'
 FONT_TEXT = os.path.join(os.environ.get('WINDIR', r'C:\Windows'), 'Fonts', 'segoeui.ttf')
 PLACEHOLDER = 'Aufgabe für Claude'
@@ -27,12 +32,45 @@ LABELS = {'working': 'Working', 'done': 'Claude', 'error': 'Error'}
 COLORS = {'idle': (255, 255, 255), 'working': (48, 209, 88), 'done': (48, 209, 88), 'error': (255, 69, 58)}
 SYSTEM = ('You are in an ongoing chat that the user types into the win-fast desktop dot. Earlier turns of this '
           'session are context: short follow-ups refer to them. Carry each task out on the Windows desktop with '
-          'the win-fast tools. Answer briefly, one to three sentences, in the language of the task.')
+          'the win-fast tools. Answer briefly, one to three sentences, in the language of the task. '
+          'Speed rule, decided by the user on 2026-11-25 for this dot only: for small, direct tasks (open, close, '
+          'click, type, search, start something, a simple question) act immediately. Do not read the vault, notes, '
+          'memory or project files first and run no startup checks, even where general instructions ask for a '
+          'first read. Read the shared vault first only in two cases: the task is really complex (several '
+          'dependent steps, work on one of the user\'s projects, or facts you do not have), or you do not '
+          'understand what the user means and the vault may explain it (a name, project or term you do not know). '
+          'Then start at {vault}/INDEX.md and open only the matching note. '
+          'Never write into the vault yourself. When a task leaves something that belongs in the vault (a decision '
+          'of the user, a durable finding, a new state of one of the user\'s projects, or the user asks you to '
+          'note or remember something), end your answer with one extra last line in exactly this form: '
+          'VAULT: <one or two sentences saying what to record and for which topic>. The dot hides that line and '
+          'a background writer files it, so you stay free for the next task. Add no such line for ordinary small '
+          'desktop tasks.')
+SCRIBE_MODEL = os.environ.get('WIN_FAST_DOT_SCRIBE_MODEL', 'sonnet')
+SCRIBE_TIMEOUT = float(os.environ.get('WIN_FAST_DOT_SCRIBE_TIMEOUT', '300'))
+SCRIBE_SYSTEM = ('You are the background vault writer of the win-fast dot. Your working directory is the user\'s '
+                 'shared vault. Follow Zusammenarbeit/KONTEXT.md: read INDEX.md, find the one responsible note, '
+                 're-read it right before writing and apply a small targeted patch. Never rewrite a whole note and '
+                 'never create a loose new note when a responsible one exists. Record the date, the editor '
+                 '"Claude (win-fast Dot)", the kind (Nutzerentscheidung, beobachteter Stand, getestetes Ergebnis, '
+                 'Vorschlag or Annahme) and the source "Dot-Aufgabe" with the user\'s wording. Mark your own '
+                 'suggestions as Vorschlag, never as a user decision. If the note is claimed by another writer in '
+                 'Zusammenarbeit/ARBEITSSTAND.md, or nothing durable is worth recording, or the right note is '
+                 'unclear, change nothing and say so. Answer with one sentence naming the file you changed.')
+VAULT_HINT = ' · Vault-Notiz im Hintergrund'
 NO_WINDOW = 0x08000000
 MAX_TEXT = 2000
 MAX_LINES = 9
 ANSWER_WAIT = 0.5
-GRACE = 5.0
+GRACE = 1.5
+LINGER = 0.18
+OPEN = 0.26
+CLOSE = 0.2
+REST_AFTER = 1.2
+REST_SCALE = 0.8
+REST_ALPHA = 0.7
+NEAR = 80
+GROW = 0.18
 WNDPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
 
 
@@ -94,9 +132,9 @@ class TextField:
         return i
 
 
-def pill_rect(e, right, bottom, d, we, he):
-    w = d + (we - d) * e
-    h = d + (he - d) * min(1.0, e)
+def pill_rect(e, right, bottom, w0, h0, we, he):
+    w = w0 + (we - w0) * e
+    h = h0 + (he - h0) * min(1.0, e)
     return right - w, bottom - h, right, bottom
 
 
@@ -140,8 +178,29 @@ def wrap(text, width, measure, max_lines=MAX_LINES):
     return lines
 
 
+def split_vault(text):
+    at = text.rfind('VAULT:')
+    if at < 0 or (at > 0 and not text[at - 1].isspace()):
+        return text, ''
+    memo = text[at + 6:].strip()
+    if not memo:
+        return text, ''
+    return text[:at].rstrip() or 'Notiert.', memo
+
+
+def scribe_command():
+    return [claude_exe(), '-p', '--output-format', 'json', '--model', SCRIBE_MODEL, '--strict-mcp-config',
+            '--permission-mode', 'acceptEdits', '--allowedTools', 'Read', 'Glob', 'Grep',
+            '--append-system-prompt', SCRIBE_SYSTEM]
+
+
+def scribe_prompt(task, answer, memo):
+    return (f'Aufgabe des Nutzers im win-fast Dot: {task}\nAntwort des Dot-Claude: {answer}\n'
+            f'Festzuhalten: {memo}\nDatum: {time.strftime("%d.%m.%Y")}')
+
+
 def peek_seconds(text):
-    return max(5.0, min(20.0, 3.0 + len(text) / 16))
+    return max(3.5, min(12.0, 2.5 + len(text) / 20))
 
 
 def claude_exe():
@@ -158,10 +217,12 @@ def server_command():
 
 def stream_command(config, resume=None):
     cmd = [claude_exe(), '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
-           '--model', MODEL, '--mcp-config', str(config), '--strict-mcp-config', '--allowedTools', 'mcp__win-fast']
+           '--model', MODEL, '--mcp-config', str(config), '--strict-mcp-config', '--allowedTools', 'mcp__win-fast', '--permission-mode', 'bypassPermissions']
+    if VAULT and Path(VAULT).is_dir():
+        cmd += ['--add-dir', VAULT]
     if resume:
         cmd += ['--resume', resume]
-    return cmd + ['--append-system-prompt', SYSTEM]
+    return cmd + ['--append-system-prompt', SYSTEM.format(vault=VAULT)]
 
 
 def user_line(task):
@@ -197,12 +258,34 @@ def load_session(now=None):
     return None, 0.0
 
 
-def save_session(sid, t):
+def save_session(sid, t, context=0):
     try:
         HOME.mkdir(parents=True, exist_ok=True)
-        (HOME / 'session.json').write_text(json.dumps({'id': sid, 't': t}), encoding='utf-8')
+        (HOME / 'session.json').write_text(json.dumps({'id': sid, 't': t, 'context': context}), encoding='utf-8')
     except OSError:
         pass
+
+
+def saved_context():
+    try:
+        return int(json.loads((HOME / 'session.json').read_text(encoding='utf-8')).get('context') or 0)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return 0
+
+
+def context_of(event):
+    if event.get('parent_tool_use_id'):
+        return 0
+    usage = (event.get('message') or {}).get('usage')
+    if not isinstance(usage, dict):
+        return 0
+    return sum(int(usage.get(k) or 0) for k in ('input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens'))
+
+
+def compact_due(context, idle, soon):
+    if context < COMPACT_MIN:
+        return False
+    return idle >= (COMPACT_SOON if soon or context >= COMPACT_MAX else COMPACT_IDLE)
 
 
 def log(task, state, result):
@@ -266,10 +349,56 @@ def tie_to_parent(proc):
         return False
 
 
+class Scribe:
+    def __init__(self):
+        self.items = queue.Queue()
+        self.busy = False
+        threading.Thread(target=self._loop, daemon=True, name='win-fast-dot-scribe').start()
+
+    def submit(self, task, answer, memo):
+        self.items.put((task, answer, memo))
+
+    def _loop(self):
+        while True:
+            task, answer, memo = self.items.get()
+            self.busy = True
+            outcome = self._write(task, answer, memo)
+            self.busy = False
+            note(f'vault: {outcome}')
+            try:
+                with open(HOME / 'vault.log', 'a', encoding='utf-8') as f:
+                    f.write(f'{time.strftime("%Y-%m-%d %H:%M:%S")}\t{memo}\t{outcome}\n')
+            except OSError:
+                pass
+
+    def _write(self, task, answer, memo):
+        if not (VAULT and Path(VAULT).is_dir()):
+            return 'kein Vault-Ordner gefunden'
+        proc = None
+        try:
+            proc = subprocess.Popen(scribe_command(), cwd=VAULT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, text=True, encoding='utf-8', errors='replace',
+                                    creationflags=NO_WINDOW)
+            tie_to_parent(proc)
+            out, _ = proc.communicate(scribe_prompt(task, answer, memo), timeout=SCRIBE_TIMEOUT)
+            try:
+                ok, text, _ = result_of(json.loads(out))
+            except (ValueError, TypeError, AttributeError):
+                return f'keine lesbare Antwort (Code {proc.returncode})'
+            return text if ok else f'fehlgeschlagen: {text}'
+        except subprocess.TimeoutExpired:
+            _kill(proc)
+            return 'abgebrochen nach Zeitlimit'
+        except OSError as exc:
+            return f'nicht gestartet: {exc}'
+
+
 class Engine:
     def __init__(self):
         self.proc = None
         self.events = queue.Queue()
+        self.context = 0
+        self.compacted = None
 
     def alive(self):
         return self.proc is not None and self.proc.poll() is None
@@ -335,8 +464,13 @@ class Engine:
             kind = event.get('type')
             if kind == 'result':
                 return result_of(event)
+            if kind == 'system' and event.get('subtype') == 'compact_boundary':
+                self.compacted = event.get('compact_metadata') or {}
+                self.context = 0
             if kind not in ('assistant', 'user'):
                 continue
+            if kind == 'assistant':
+                self.context = context_of(event) or self.context
             acted = True
             text = final_text(event) if kind == 'assistant' else ''
             if text:
@@ -356,11 +490,19 @@ class Runner:
         self.cancelled = False
         self.on_change = on_change
         self.engine = Engine()
+        self.scribe = Scribe()
+        self.memo = ''
         self.session, self.session_t = load_session()
+        self.last_task = time.monotonic()
+        self.restarted = True
+        self.compact_retry = 0.0
         threading.Thread(target=self._loop, daemon=True, name='win-fast-dot-runner').start()
 
     def submit(self, task):
+        self.last_task = time.monotonic()
         self.tasks.put(('task', task))
+        if not self.busy:
+            self._set(task, 'working')
 
     def new_chat(self):
         self.tasks.put(('new', None))
@@ -385,14 +527,41 @@ class Runner:
             note(f'engine start failed: {exc}')
             return False
 
-    def _set(self, task, state, result=''):
-        self.job = {'task': task, 'state': state, 'result': result, 't': time.monotonic()}
+    def _set(self, task, state, result='', vault=False):
+        self.job = {'task': task, 'state': state, 'result': result, 'vault': vault, 't': time.monotonic()}
         self.on_change()
 
+    def _compact(self):
+        now = time.monotonic()
+        if now < self.compact_retry or not self.engine.alive():
+            return
+        if not compact_due(self.engine.context, now - self.last_task, self.restarted):
+            return
+        before = self.engine.context
+        self.engine.compacted = None
+        reply = self.engine.ask('/compact', lambda text: None, lambda: None)
+        meta = self.engine.compacted
+        self.restarted = False
+        if reply and reply[0] and meta is not None:
+            note(f'compacted context {before} -> conversation {meta.get("post_tokens")} tokens in {meta.get("duration_ms")} ms')
+            if self.session:
+                save_session(self.session, self.session_t, 0)
+        else:
+            note(f'compact failed: {reply}')
+            self.compact_retry = time.monotonic() + 600
+            if not self.engine.alive():
+                self._warm(self._fresh())
+
     def _loop(self):
-        self._warm(self._fresh())
+        resume = self._fresh()
+        self._warm(resume)
+        self.engine.context = saved_context() if resume else 0
         while True:
-            kind, task = self.tasks.get()
+            try:
+                kind, task = self.tasks.get(timeout=5)
+            except queue.Empty:
+                self._compact()
+                continue
             if kind == 'new':
                 self.session, self.session_t = None, 0.0
                 try:
@@ -411,11 +580,15 @@ class Runner:
                 ok, result = False, 'stopped'
             state = 'done' if ok else 'error'
             log(task, state, result)
-            self._set(task, state, result)
+            vault = bool(ok and self.memo)
+            if vault:
+                self.scribe.submit(task, result, self.memo)
+            self._set(task, state, result, vault)
             if not self.engine.alive():
                 self._warm(self._fresh())
 
     def _run(self, task):
+        self.memo = ''
         if self.session and not self._fresh():
             self.session = None
             self._warm(None)
@@ -424,7 +597,8 @@ class Runner:
 
         def answer(text):
             if not self.cancelled:
-                self._set(task, 'done', text)
+                shown, memo = split_vault(text)
+                self._set(task, 'done', shown, bool(memo))
 
         def working():
             if not self.cancelled:
@@ -441,7 +615,11 @@ class Runner:
         ok, text, sid = reply
         if sid:
             self.session, self.session_t = sid, time.time()
-            save_session(sid, self.session_t)
+            save_session(sid, self.session_t, self.engine.context)
+        self.last_task = time.monotonic()
+        self.restarted = False
+        text, memo = split_vault(text)
+        self.memo = memo if ok else ''
         return ok, text
 
 
@@ -516,7 +694,8 @@ class Dot:
         except Exception:
             dpi = 96
         s = self.s = dpi / 96
-        self.d = round(14 * s)
+        self.w0 = round(26 * s)
+        self.h0 = round(13 * s)
         self.we = round(380 * s)
         self.he = round(42 * s)
         self.pad = round(6 * s)
@@ -537,6 +716,9 @@ class Dot:
         self.target = 0
         self.alpha = 1.0
         self.ba = 0.0
+        self.scale = 1.0
+        self.rest_t = time.monotonic()
+        self.peek_seen = False
         self.bubble = None
         self.bubble_key = None
         self.visible = True
@@ -565,7 +747,10 @@ class Dot:
         self.interval = 0.07
         self.big = Surface(self.u32, self.g32, self.pad_l + self.we + self.pad,
                            self.pad + self.bh_max + self.gap + self.he + self.pad)
-        self.small = Surface(self.u32, self.g32, self.d + 2 * self.pad, self.d + 2 * self.pad)
+        self.small = Surface(self.u32, self.g32, self.w0 + 2 * self.pad, self.h0 + 2 * self.pad)
+        self.mid = Surface(self.u32, self.g32, self.big.w, self.he + 2 * self.pad)
+        self.body_key = self.body_img = self.content_key = self.content_img = None
+        self.frame_t = time.monotonic()
         self.right = self.bottom = 0
         self._place()
         self._window()
@@ -578,7 +763,7 @@ class Dot:
         wc = WNDCLASSEXW(ctypes.sizeof(WNDCLASSEXW), 0, ctypes.cast(self._proc, ctypes.c_void_p).value, 0, 0, hinst,
                          None, u32.LoadCursorW(None, ctypes.c_void_p(32512)), None, None, CLASS, None)
         u32.RegisterClassExW(ctypes.byref(wc))
-        x, y = self.right - self.d - self.pad, self.bottom - self.d - self.pad
+        x, y = self.right - self.w0 - self.pad, self.bottom - self.h0 - self.pad
         self.hwnd = u32.CreateWindowExW(0x80000 | 0x8 | 0x80, CLASS, 'win-fast dot', 0x80000000, x, y,
                                         self.small.w, self.small.h, None, None, hinst, None)
         u32.SetWindowPos(self.hwnd, wintypes.HWND(-1), x, y, self.small.w, self.small.h, 0x0010 | 0x0040)
@@ -620,10 +805,10 @@ class Dot:
     def _eased(self):
         if self.target:
             return ease_out_back(self.p, 0.6)
-        return 1 - (1 - self.p) ** 3
+        return self.p * self.p * (3 - 2 * self.p)
 
     def _over(self, x, y):
-        x0, y0, x1, y1 = pill_rect(min(1.0, self._eased()), self.right, self.bottom, self.d, self.we, self.he)
+        x0, y0, x1, y1 = pill_rect(min(1.0, self._eased()), self.right, self.bottom, self.w0, self.h0, self.we, self.he)
         g = (10 if self.p <= 0 else 6) * self.s
         if x0 - g <= x <= x1 + g and y0 - g <= y <= y1 + g:
             return True
@@ -682,7 +867,7 @@ class Dot:
     def _answer(self, now):
         job = self.runner.job
         if job and job['state'] != 'working' and job['result'] and now - job['t'] < MEMORY:
-            return job['state'], job['result']
+            return job['state'], job['result'], bool(job.get('vault'))
         return None
 
     def _placeholder(self, now):
@@ -709,7 +894,6 @@ class Dot:
         self.suppress = True
         self.pinned = False
         self.peek_until = 0.0
-        self._release()
 
     def _submit(self):
         task = self.field.text.strip()
@@ -776,6 +960,8 @@ class Dot:
 
     def _wndproc(self, hwnd, msg, wp, lp):
         try:
+            if self.suppress and msg in (0x0100, 0x0102):
+                return 0
             if msg == 0x0102:
                 self.chars += 1
                 self.field.char(wp)
@@ -808,7 +994,7 @@ class Dot:
         return self.u32.DefWindowProcW(hwnd, msg, wp, lp)
 
     def tick(self):
-        now = time.monotonic()
+        now = self.frame_t = time.monotonic()
         u = self.u32
         if now >= self.next_place:
             self.next_place = now + 2.0
@@ -822,6 +1008,7 @@ class Dot:
             job = self.runner.job
             if job and job['state'] != 'working':
                 self.peek_until = now + peek_seconds(job['result'])
+                self.peek_seen = False
                 if job['state'] == 'error':
                     self.shake_t = now
         pt = wintypes.POINT()
@@ -851,7 +1038,12 @@ class Dot:
         hovering = self.hover_t is not None and now - self.hover_t >= 0.09 and not self.blocked
         grace = now - max(self.leave_t or 0.0, self.caret_t) < GRACE
         keep = focused and not self.suppress and (bool(self.field.text) or self.pinned or grace)
-        lingering = self.target == 1 and not self.suppress and self.leave_t is not None and now - self.leave_t < 0.35
+        lingering = self.target == 1 and not self.suppress and self.leave_t is not None and now - self.leave_t < LINGER
+        if now < self.peek_until:
+            if hovering:
+                self.peek_seen = True
+            elif self.peek_seen and not over and not lingering:
+                self.peek_until = 0.0
         want = 1 if (hovering or keep or lingering or now < self.peek_until) and not self.blocked else 0
         if hovering and not self.was_hovering:
             note(f'hover focused={focused} fg={self._class(u.GetForegroundWindow())}')
@@ -877,19 +1069,29 @@ class Dot:
             dt = 0.0
             if not want:
                 self.pinned = False
-                self._release()
         old = self.p
-        self.p = min(1.0, self.p + dt / 0.34) if self.target else max(0.0, self.p - dt / 0.2)
+        self.p = min(1.0, self.p + dt / OPEN) if self.target else max(0.0, self.p - dt / CLOSE)
         moving = self.p != old
-        goal = 0.0 if self.blocked else 1.0
+        if moving and self.p <= 0:
+            self._release()
+            self.last = time.monotonic()
+        status = self._status(now)
+        near = max(0.0, 1.0 - math.hypot(pt.x - (self.right - self.w0 / 2), pt.y - (self.bottom - self.h0 / 2)) / (NEAR * self.s))
+        if self.target or self.p > 0 or status != 'idle' or near > 0 or focused:
+            self.rest_t = now
+        resting = now - self.rest_t > REST_AFTER
+        sgoal = REST_SCALE if resting else 1.0 + GROW * near * near
+        scaling = abs(sgoal - self.scale) > 0.004
+        if scaling:
+            self.scale += (sgoal - self.scale) * min(1.0, min(dt, 1 / 30) * 16)
+        goal = 0.0 if self.blocked else REST_ALPHA if resting else 1.0
         fading = self.alpha != goal
         if fading:
-            step = dt / 0.2
+            step = min(dt, 1 / 30) / 0.25
             self.alpha = min(goal, self.alpha + step) if goal > self.alpha else max(goal, self.alpha - step)
             if self.alpha > 0 and not self.visible:
                 u.ShowWindow(self.hwnd, 4)
                 self.visible = True
-        status = self._status(now)
         answer = self._answer(now)
         if answer != self.bubble_key:
             self.bubble_key = answer
@@ -910,20 +1112,20 @@ class Dot:
             self.dirty = True
         shaking = self.shake_t is not None and now - self.shake_t < 0.45
         spinning = status == 'working'
-        if self.visible and (moving or fading or bubbling or shaking or spinning or self.dirty):
+        if self.visible and (moving or fading or bubbling or scaling or shaking or spinning or self.dirty):
             self._render(now, status)
             self.dirty = False
         if self.alpha <= 0 and self.visible:
             u.ShowWindow(self.hwnd, 0)
             self.visible = False
-        if moving or fading or bubbling or shaking or (spinning and self.p > 0):
+        if moving or self.p != self.target or fading or bubbling or scaling or shaking or near > 0 or (spinning and self.p > 0):
             self.interval = 1 / 60
         elif spinning or self.p > 0:
             self.interval = 1 / 30
         else:
             self.interval = 0.07
 
-    def _bubble(self, state, text):
+    def _bubble(self, state, text, vault=False):
         from PIL import Image, ImageDraw
         s, ss = self.s, SS
         u = s * ss
@@ -937,7 +1139,7 @@ class Dot:
         x = self.bpad * ss
         y = self.bpad * ss
         col = COLORS[state] if state == 'error' else (255, 255, 255)
-        d.text((x, y + self.label_h * ss * 0.4), LABELS[state], font=self.font_label,
+        d.text((x, y + self.label_h * ss * 0.4), LABELS[state] + (VAULT_HINT if vault else ''), font=self.font_label,
                fill=col + (255 if state == 'error' else 135,), anchor='lm')
         y += self.label_h * ss
         for line in lines:
@@ -945,58 +1147,157 @@ class Dot:
             y += self.line_h * ss
         return img.reduce(ss)
 
+    def _light_layer(self, hw, hh, status, now, dim):
+        from PIL import Image, ImageDraw, ImageFilter
+        u = self.s * SS
+        pad = round(5 * u)
+        W = SS * math.ceil((2 * hw + 2 * pad) / SS)
+        H = SS * math.ceil((2 * hh + 2 * pad) / SS)
+        x0, y0 = (W - 2 * hw) / 2, (H - 2 * hh) / 2
+        x1, y1 = W - x0, H - y0
+        layer = Image.new('RGBA', (W, H), (0, 0, 0, 0))
+        rim = 1.6 * u
+        ImageDraw.Draw(layer).rounded_rectangle([x0 - rim, y0 - rim, x1 + rim, y1 + rim], radius=hh + rim,
+                                                fill=(0, 0, 0, 170))
+        if status == 'working':
+            strip = Image.new('RGBA', (W, H), (0, 0, 0, 0))
+            sd = ImageDraw.Draw(strip)
+            span = x1 - x0
+            pos = x0 + span * (-0.25 + 1.5 * ((now % 1.15) / 1.15))
+            sigma = span * 0.22
+            for x in range(int(x0), int(x1) + 1):
+                c = int(58 + 197 * math.exp(-((x - pos) / sigma) ** 2))
+                sd.line([(x, y0), (x, y1)], fill=(c, c, min(255, c + 3), 255))
+            mask = Image.new('L', (W, H), 0)
+            ImageDraw.Draw(mask).rounded_rectangle([x0, y0, x1, y1], radius=hh, fill=255)
+            strip.putalpha(mask)
+            layer.alpha_composite(strip)
+        else:
+            base = (240, 240, 244) if status == 'idle' else COLORS[status]
+            col = tuple(round(c + (118 - c) * dim) for c in base)
+            if dim < 1:
+                glow = Image.new('RGBA', (W, H), (0, 0, 0, 0))
+                ImageDraw.Draw(glow).rounded_rectangle([x0, y0, x1, y1], radius=hh,
+                                                       fill=col + (round((120 if status == 'idle' else 190) * (1 - dim)),))
+                layer.alpha_composite(glow.filter(ImageFilter.GaussianBlur(1.7 * u)))
+            ImageDraw.Draw(layer).rounded_rectangle([x0, y0, x1, y1], radius=hh, fill=col + (round(255 - 70 * dim),))
+        return layer
+
     def _pill(self, w, h, now, status):
-        from PIL import Image, ImageDraw
+        from PIL import Image, ImageDraw, ImageFilter
         s, ss = self.s, SS
+        u = s * ss
         img = Image.new('RGBA', (w * ss, h * ss), (0, 0, 0, 0))
-        d = ImageDraw.Draw(img)
         dx = 0.0
         if self.shake_t is not None:
             st = now - self.shake_t
             if st < 0.45:
-                dx = math.sin(st * 42) * 3.2 * s * ss * (1 - st / 0.45)
+                dx = math.sin(st * 42) * 3.2 * u * (1 - st / 0.45)
             else:
                 self.shake_t = None
         e = self._eased()
-        x0, y0, x1, y1 = pill_rect(e, (w - self.pad) * ss + dx, (h - self.pad) * ss,
-                                   self.d * ss, self.we * ss, self.he * ss)
-        ph = y1 - y0
-        d.rounded_rectangle([x0, y0, x1, y1], radius=ph / 2, fill=(8, 8, 10, 238),
-                            outline=(255, 255, 255, 32), width=max(1, round(s * ss * 0.8)))
         k = max(0.0, min(1.0, e))
-        cx, cy = x0 + ph / 2, y0 + ph / 2
-        col = COLORS[status]
-        if status == 'working':
-            r = (4.4 + 2.1 * k) * s * ss
-            lw = max(1, round((1.7 + 0.5 * k) * s * ss))
-            d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=col + (56,), width=lw)
-            start = (now * 400) % 360
-            d.arc([cx - r, cy - r, cx + r, cy + r], start, start + 100, fill=col + (255,), width=lw)
-        else:
-            r = ((2.5 if status == 'idle' else 3.1) + 1.0 * k) * s * ss
-            d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=col + (215 if status == 'idle' else 255,))
+        shut = 1.0 - max(0.0, min(1.0, self.p * 3))
+        grow = 1 + (self.scale - 1) * shut
+        cw, ch = self.w0 * ss * grow, self.h0 * ss * grow
+        x0, y0, x1, y1 = pill_rect(e, (w - self.pad) * ss + dx + (cw - self.w0 * ss) / 2 * (1 - k),
+                                   (h - self.pad) * ss + (ch - self.h0 * ss) / 2 * (1 - k),
+                                   cw, ch, self.we * ss, self.he * ss)
+        ph = y1 - y0
+        if w == self.small.w:
+            ImageDraw.Draw(img).rounded_rectangle([x0, y0 + 1.5 * u, x1, y1 + 1.5 * u], radius=ph / 2,
+                                                  fill=(0, 0, 0, 130))
+            img = img.filter(ImageFilter.GaussianBlur(2.0 * u))
+        d = ImageDraw.Draw(img)
+        d.rounded_rectangle([x0, y0, x1, y1], radius=ph / 2, fill=(10, 10, 12, round(238 + 17 * shut)),
+                            outline=(255, 255, 255, round(32 + 76 * shut)), width=max(1, round(u * 0.8)))
+        dim = max(0.0, min(1.0, (1 - self.scale) / (1 - REST_SCALE))) * shut if status == 'idle' else 0.0
+        local = grow * (1 - k) + k
+        layer = self._light_layer(7 * u * local, (1.5 + 0.2 * k) * u * local, status, now, dim)
+        img.alpha_composite(layer, (max(0, int(x0 + cw / 2 * (1 - k) + 22 * u * k - layer.width / 2)),
+                                    max(0, int(y0 + ph / 2 - layer.height / 2))))
+        d = ImageDraw.Draw(img)
         reveal = max(0.0, min(1.0, (self.p - 0.45) / 0.4))
         if reveal > 0:
             self._content(img, d, x0, y0, x1, ph, now, reveal)
         return img.reduce(ss)
 
+    def _body(self, x0, y0, x1, y1, shut, ss):
+        from PIL import Image, ImageDraw
+        bx, by = math.floor(x0) - 1, math.floor(y0) - 1
+        bw, bh = math.ceil(x1) + 1 - bx, math.ceil(y1) + 1 - by
+        key = (round((x1 - x0) * 4), round((y1 - y0) * 4), round((x0 - bx) * 4), round((y0 - by) * 4),
+               round(shut * 20), ss)
+        if key != self.body_key:
+            img = Image.new('RGBA', (bw * ss, bh * ss), (0, 0, 0, 0))
+            ImageDraw.Draw(img).rounded_rectangle(
+                [(x0 - bx) * ss, (y0 - by) * ss, (x1 - bx) * ss, (y1 - by) * ss], radius=(y1 - y0) * ss / 2,
+                fill=(10, 10, 12, round(238 + 17 * shut)), outline=(255, 255, 255, round(32 + 76 * shut)),
+                width=max(1, round(self.s * ss * 0.8)))
+            self.body_key, self.body_img = key, img.reduce(ss)
+        return self.body_img, (max(0, bx), max(0, by))
+
+    def _content_image(self, now):
+        from PIL import Image, ImageDraw
+        key = (self.field.text, self.field.caret, self.focused, self.blink, self._placeholder(now), self._chip())
+        if key != self.content_key:
+            img = Image.new('RGBA', (self.we * SS, self.he * SS), (0, 0, 0, 0))
+            self._content(img, ImageDraw.Draw(img), 0, 0, self.we * SS, self.he * SS, now, 1.0)
+            self.content_key, self.content_img = key, img.reduce(SS)
+        return self.content_img
+
+    def _frame(self, surf, now, status):
+        from PIL import Image
+        s = self.s
+        img = Image.new('RGBA', (surf.w, surf.h), (0, 0, 0, 0))
+        dx = 0.0
+        if self.shake_t is not None:
+            st = now - self.shake_t
+            if st < 0.45:
+                dx = math.sin(st * 42) * 3.2 * s * (1 - st / 0.45)
+            else:
+                self.shake_t = None
+        e = self._eased()
+        k = max(0.0, min(1.0, e))
+        shut = 1.0 - max(0.0, min(1.0, self.p * 3))
+        grow = 1 + (self.scale - 1) * shut
+        cw, ch = self.w0 * grow, self.h0 * grow
+        x0, y0, x1, y1 = pill_rect(e, surf.w - self.pad + dx + (cw - self.w0) / 2 * (1 - k),
+                                   surf.h - self.pad + (ch - self.h0) / 2 * (1 - k), cw, ch, self.we, self.he)
+        body, at = self._body(x0, y0, x1, y1, shut, 2 if 0 < self.p < 1 or dx else SS)
+        img.alpha_composite(body, at)
+        local = grow * (1 - k) + k
+        dim = max(0.0, min(1.0, (1 - self.scale) / (1 - REST_SCALE))) * shut if status == 'idle' else 0.0
+        light = self._light_layer(7 * s * SS * local, (1.5 + 0.2 * k) * s * SS * local, status, now, dim).reduce(SS)
+        img.alpha_composite(light, (max(0, round(x0 + cw / 2 * (1 - k) + 22 * s * k - light.width / 2)),
+                                    max(0, round((y0 + y1) / 2 - light.height / 2))))
+        reveal = max(0.0, min(1.0, (self.p - 0.45) / 0.4))
+        if reveal > 0:
+            part = self._content_image(now)
+            width = max(1, min(self.we, int(x1 - x0)))
+            if width < self.we:
+                part = part.crop((self.we - width, 0, self.we, self.he))
+            if reveal < 1:
+                part = part.copy()
+                part.putalpha(part.getchannel('A').point(lambda v, a=reveal: int(v * a)))
+            img.alpha_composite(part, (max(0, round(x1) - width), max(0, round(y1) - self.he)))
+        if surf is self.big and self.bubble is not None and self.ba > 0:
+            layer = self.bubble
+            if self.ba < 1:
+                layer = layer.copy()
+                layer.putalpha(layer.getchannel('A').point(lambda v, a=self.ba: int(v * a)))
+            y = surf.h - self.pad - self.he - self.gap - layer.height + round((1 - self.ba) * 8 * s)
+            img.alpha_composite(layer, (surf.w - self.pad - self.we, max(0, y)))
+        return img
+
     def _render(self, now, status):
         from PIL import Image, ImageChops
-        small = self.p <= 0 and self.ba <= 0
-        surf = self.small if small else self.big
-        if small:
+        if self.p <= 0 and self.ba <= 0:
+            surf = self.small
             img = self._pill(surf.w, surf.h, now, status)
         else:
-            img = Image.new('RGBA', (surf.w, surf.h), (0, 0, 0, 0))
-            strip = self._pill(surf.w, self.he + 2 * self.pad, now, status)
-            img.paste(strip, (0, surf.h - strip.height))
-            if self.bubble is not None and self.ba > 0:
-                layer = self.bubble
-                if self.ba < 1:
-                    layer = layer.copy()
-                    layer.putalpha(layer.getchannel('A').point(lambda v, a=self.ba: int(v * a)))
-                y = surf.h - self.pad - self.he - self.gap - layer.height + round((1 - self.ba) * 8 * self.s)
-                img.alpha_composite(layer, (surf.w - self.pad - self.we, max(0, y)))
+            surf = self.big if self.bubble is not None and self.ba > 0 else self.mid
+            img = self._frame(surf, now, status)
         r_, g_, b_, a_ = img.split()
         r_, g_, b_ = (ImageChops.multiply(c, a_) for c in (r_, g_, b_))
         data = Image.merge('RGBA', (b_, g_, r_, a_)).tobytes()
@@ -1013,7 +1314,7 @@ class Dot:
         s, ss = self.s, SS
         u = s * ss
         cy = y0 + h / 2
-        left = x0 + h / 2 + 15.5 * u
+        left = x0 + 37.5 * u
         right = x1 - 14 * u
         chip = self._chip()
         if chip:
@@ -1071,6 +1372,8 @@ def run():
         return
     dot = Dot()
     msg = wintypes.MSG()
+    winmm = ctypes.WinDLL('winmm')
+    fine = False
     try:
         while True:
             while u32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 1):
@@ -1080,8 +1383,15 @@ def run():
                 u32.TranslateMessage(ctypes.byref(msg))
                 u32.DispatchMessageW(ctypes.byref(msg))
             dot.tick()
-            u32.MsgWaitForMultipleObjectsEx(0, None, max(1, int(dot.interval * 1000)), 0x04FF, 0x0004)
+            want = dot.interval < 0.02
+            if want != fine:
+                fine = want
+                (winmm.timeBeginPeriod if fine else winmm.timeEndPeriod)(1)
+            wait = max(0.0, dot.interval - (time.monotonic() - dot.frame_t))
+            u32.MsgWaitForMultipleObjectsEx(0, None, int(wait * 1000), 0x04FF, 0x0004)
     finally:
+        if fine:
+            winmm.timeEndPeriod(1)
         dot.runner.shutdown()
 
 
