@@ -71,16 +71,53 @@ def test_fit_adds_ellipsis():
 
 
 def test_parse_result_variants():
-    ok, text = parse_result(0, json.dumps({'type': 'result', 'is_error': False, 'result': 'Rechner\nist offen.'}), '')
-    assert ok and text == 'Rechner ist offen.'
-    ok, text = parse_result(0, json.dumps([{'type': 'system'}, {'type': 'result', 'result': 'fertig'}]), '')
-    assert ok and text == 'fertig'
-    ok, text = parse_result(0, json.dumps({'type': 'result', 'is_error': True, 'result': 'ging nicht'}), '')
-    assert not ok and text == 'ging nicht'
-    ok, text = parse_result(1, '', 'unknown option')
-    assert not ok and text == 'unknown option'
-    ok, text = parse_result(2, '', '')
-    assert not ok and text == 'claude exited with code 2'
+    out = json.dumps({'type': 'result', 'is_error': False, 'result': 'Rechner\nist offen.', 'session_id': 'abc-1'})
+    assert parse_result(0, out, '') == (True, 'Rechner ist offen.', 'abc-1')
+    out = json.dumps([{'type': 'system'}, {'type': 'result', 'result': 'fertig'}])
+    assert parse_result(0, out, '') == (True, 'fertig', None)
+    out = json.dumps({'type': 'result', 'is_error': True, 'result': 'ging nicht', 'session_id': 'abc-2'})
+    assert parse_result(0, out, '') == (False, 'ging nicht', 'abc-2')
+    assert parse_result(1, '', 'unknown option') == (False, 'unknown option', None)
+    assert parse_result(2, '', '') == (False, 'claude exited with code 2', None)
+
+
+def test_wrap_breaks_words_and_limits_lines():
+    assert dot.wrap('eins zwei drei vier', 9, len) == ['eins zwei', 'drei vier']
+    assert dot.wrap('Donaudampfschiff ab', 6, len) == ['Donaud', 'ampfsc', 'hiff', 'ab']
+    lines = dot.wrap(' '.join(['wort'] * 40), 9, len, max_lines=3)
+    assert len(lines) == 3 and lines[-1].endswith('…') and all(len(line) <= 9 for line in lines)
+    assert dot.wrap('', 9, len) == []
+
+
+def test_peek_seconds_grows_with_answer_length():
+    assert dot.peek_seconds('ok') == 5.0
+    assert dot.peek_seconds('x' * 160) == 13.0
+    assert dot.peek_seconds('x' * 5000) == 20.0
+
+
+def test_session_is_remembered_until_memory_expires(tmp_path, monkeypatch):
+    monkeypatch.setattr(dot, 'HOME', tmp_path)
+    assert dot.load_session() == (None, 0.0)
+    dot.save_session('abc-1', 1000.0)
+    assert dot.load_session(now=1000.0 + dot.MEMORY - 1) == ('abc-1', 1000.0)
+    assert dot.load_session(now=1000.0 + dot.MEMORY + 1) == (None, 0.0)
+    (tmp_path / 'session.json').write_text('kaputt', encoding='utf-8')
+    assert dot.load_session() == (None, 0.0)
+
+
+def test_runner_resumes_session_and_falls_back(tmp_path, monkeypatch):
+    monkeypatch.setattr(dot, 'HOME', tmp_path)
+    calls = []
+    replies = [(True, 'eins', 'sid-1'), (False, 'No conversation found', None), (True, 'drei', 'sid-2')]
+    runner = dot.Runner.__new__(dot.Runner)
+    runner.session, runner.session_t, runner.cancelled = None, 0.0, False
+    runner._call = lambda task, resume: (calls.append(resume), replies.pop(0))[1]
+    assert runner._run('a') == (True, 'eins')
+    assert runner._run('b') == (True, 'drei')
+    assert calls == [None, 'sid-1', None]
+    assert runner.session == 'sid-2' and dot.load_session()[0] == 'sid-2'
+    runner.reset()
+    assert runner.session is None and dot.load_session() == (None, 0.0)
 
 
 def test_build_command_limits_tools_and_reads_prompt_from_stdin(tmp_path):
@@ -90,4 +127,6 @@ def test_build_command_limits_tools_and_reads_prompt_from_stdin(tmp_path):
     assert '--strict-mcp-config' in cmd
     assert cmd[cmd.index('--mcp-config') + 1] == str(tmp_path / 'mcp.json')
     assert not any('skip-permissions' in part for part in cmd)
-    assert cmd[-2] == '--append-system-prompt'
+    assert cmd[-2] == '--append-system-prompt' and '--resume' not in cmd
+    resumed = dot.build_command(tmp_path / 'mcp.json', 'sid-1')
+    assert resumed[resumed.index('--resume') + 1] == 'sid-1' and resumed[-2] == '--append-system-prompt'

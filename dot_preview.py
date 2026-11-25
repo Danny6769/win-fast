@@ -14,9 +14,14 @@ from win_fast import dot
 
 OUT = Path(__file__).parent / 'test-output'
 FAKE = ("import sys,time,json; sys.stdin.read(); time.sleep(2.2); "
-        "print(json.dumps({'type':'result','is_error':False,'result':'Der Rechner ist offen.'}))")
-dot.build_command = lambda config: [sys.executable, '-c', FAKE]
+        "print(json.dumps({'type':'result','is_error':False,'session_id':'preview','result':"
+        "'Der Rechner ist offen und zeigt 144. Ich habe 12 mal 12 ueber die Tasten eingegeben und das Ergebnis "
+        "abgelesen. Soll ich das Fenster wieder schliessen oder weiterrechnen?'}))")
+dot.build_command = lambda config, resume=None: [sys.executable, '-c', FAKE]
 dot.log = lambda *a: None
+dot.note = lambda *a: None
+dot.save_session = lambda *a: None
+dot.load_session = lambda *a: (None, 0.0)
 
 u32 = ctypes.windll.user32
 u32.GetForegroundWindow.restype = wintypes.HWND
@@ -82,9 +87,9 @@ def traced_tick(self):
         trace.append((round(time.monotonic() - t_start, 2),) + state)
 
 
-def traced_activate(self, force=False):
+def traced_activate(self):
     fg = u32.GetForegroundWindow()
-    _activate(self, force)
+    _activate(self)
     now_fg = u32.GetForegroundWindow()
     trace.append((round(time.monotonic() - t_start, 2), 'activate', window_name(fg) if fg else None, now_fg == self.hwnd))
 
@@ -97,7 +102,7 @@ hwnd = u32.FindWindowW(dot.CLASS, None)
 work = wintypes.RECT()
 u32.SystemParametersInfoW(0x30, 0, ctypes.byref(work), 0)
 s = u32.GetDpiForSystem() / 96
-box = (int(work.right - 440 * s), int(work.bottom - 90 * s), work.right, work.bottom)
+box = (int(work.right - 440 * s), int(work.bottom - 220 * s), work.right, work.bottom)
 dot_xy = (int(work.right - 23 * s), int(work.bottom - 23 * s))
 start = wintypes.POINT()
 u32.GetCursorPos(ctypes.byref(start))
@@ -130,10 +135,13 @@ u32.SetCursorPos(*dot_xy)
 time.sleep(0.9)
 shot('5 working hover')
 u32.SetCursorPos(dot_xy[0] - int(300 * s), dot_xy[1] - int(300 * s))
-time.sleep(2.4)
-shot('6 done peek')
-time.sleep(4.6)
-shot('7 done collapsed')
+time.sleep(2.6)
+shot('6 answer bubble')
+time.sleep(14.5)
+shot('7 collapsed')
+u32.SetCursorPos(*dot_xy)
+time.sleep(1.0)
+shot('8 hover shows last answer')
 u32.SetCursorPos(start.x, start.y)
 u32.PostMessageW(hwnd, 0x0010, 0, 0)
 time.sleep(0.4)

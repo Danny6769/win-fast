@@ -17,16 +17,20 @@ from .overlay import BITMAPINFOHEADER, BLENDFUNCTION, FONT, SS, WNDCLASSEXW, _ap
 CLASS = 'winfast_dot'
 MODEL = os.environ.get('WIN_FAST_DOT_MODEL', 'sonnet')
 TIMEOUT = float(os.environ.get('WIN_FAST_DOT_TIMEOUT', '900'))
+MEMORY = float(os.environ.get('WIN_FAST_DOT_MEMORY_MIN', '45')) * 60
 HOME = Path(os.environ.get('APPDATA') or Path.home()) / 'win-fast' / 'dot'
 FONT_TEXT = os.path.join(os.environ.get('WINDIR', r'C:\Windows'), 'Fonts', 'segoeui.ttf')
 PLACEHOLDER = 'Aufgabe für Claude'
 CLICK_HINT = 'Klicken zum Tippen'
-LABELS = {'working': 'Working', 'done': 'Done', 'error': 'Error'}
+NEW_CHAT = 'Neues Gespräch. Ich habe die bisherigen Aufgaben vergessen.'
+LABELS = {'working': 'Working', 'done': 'Claude', 'error': 'Error'}
 COLORS = {'idle': (255, 255, 255), 'working': (48, 209, 88), 'done': (48, 209, 88), 'error': (255, 69, 58)}
-SYSTEM = ('This task was typed into the win-fast desktop dot. Carry it out on the Windows desktop with the '
-          'win-fast tools. When finished, answer with one short sentence in the language of the task.')
+SYSTEM = ('You are in an ongoing chat that the user types into the win-fast desktop dot. Earlier turns of this '
+          'session are context: short follow-ups refer to them. Carry each task out on the Windows desktop with '
+          'the win-fast tools. Answer briefly, one to three sentences, in the language of the task.')
 NO_WINDOW = 0x08000000
 MAX_TEXT = 2000
+MAX_LINES = 9
 GRACE = 5.0
 WNDPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
 
@@ -108,6 +112,37 @@ def fit(text, width, measure):
     return text[:lo].rstrip() + '…' if lo else ''
 
 
+def wrap(text, width, measure, max_lines=MAX_LINES):
+    lines = []
+    line = ''
+    for word in text.split():
+        trial = word if not line else line + ' ' + word
+        if measure(trial) <= width:
+            line = trial
+            continue
+        if line:
+            lines.append(line)
+        while len(word) > 1 and measure(word) > width:
+            cut = len(word) - 1
+            while cut > 1 and measure(word[:cut]) > width:
+                cut -= 1
+            lines.append(word[:cut])
+            word = word[cut:]
+        line = word
+    if line:
+        lines.append(line)
+    if len(lines) > max_lines:
+        last = lines[max_lines - 1]
+        while last and measure(last + '…') > width:
+            last = last[:-1]
+        lines = lines[:max_lines - 1] + [last.rstrip() + '…']
+    return lines
+
+
+def peek_seconds(text):
+    return max(5.0, min(20.0, 3.0 + len(text) / 16))
+
+
 def claude_exe():
     return shutil.which('claude') or str(Path.home() / '.local' / 'bin' / 'claude.exe')
 
@@ -120,9 +155,12 @@ def server_command():
     return {'command': 'uv', 'args': ['run', '--offline', '--directory', str(root), 'win-fast']}
 
 
-def build_command(config):
-    return [claude_exe(), '-p', '--output-format', 'json', '--model', MODEL, '--mcp-config', str(config),
-            '--strict-mcp-config', '--allowedTools', 'mcp__win-fast', '--append-system-prompt', SYSTEM]
+def build_command(config, resume=None):
+    cmd = [claude_exe(), '-p', '--output-format', 'json', '--model', MODEL, '--mcp-config', str(config),
+           '--strict-mcp-config', '--allowedTools', 'mcp__win-fast']
+    if resume:
+        cmd += ['--resume', resume]
+    return cmd + ['--append-system-prompt', SYSTEM]
 
 
 def parse_result(code, out, err):
@@ -139,7 +177,27 @@ def parse_result(code, out, err):
     ok = code == 0 and bool(data) and not data.get('is_error')
     if not text:
         text = (err or '').strip() or (out or '').strip() or ('finished' if ok else f'claude exited with code {code}')
-    return ok, ' '.join(text.split())
+    session = data.get('session_id')
+    return ok, ' '.join(text.split()), session if isinstance(session, str) and session else None
+
+
+def load_session(now=None):
+    try:
+        data = json.loads((HOME / 'session.json').read_text(encoding='utf-8'))
+        sid, t = data.get('id'), float(data.get('t', 0))
+        if isinstance(sid, str) and sid and (now or time.time()) - t < MEMORY:
+            return sid, t
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    return None, 0.0
+
+
+def save_session(sid, t):
+    try:
+        HOME.mkdir(parents=True, exist_ok=True)
+        (HOME / 'session.json').write_text(json.dumps({'id': sid, 't': t}), encoding='utf-8')
+    except OSError:
+        pass
 
 
 def log(task, state, result):
@@ -175,6 +233,7 @@ class Runner:
         self.proc = None
         self.cancelled = False
         self.on_change = on_change
+        self.session, self.session_t = load_session()
         threading.Thread(target=self._loop, daemon=True, name='win-fast-dot-runner').start()
 
     def submit(self, task):
@@ -185,6 +244,13 @@ class Runner:
         if proc and proc.poll() is None:
             self.cancelled = True
             _kill(proc)
+
+    def reset(self):
+        self.session, self.session_t = None, 0.0
+        try:
+            (HOME / 'session.json').unlink()
+        except OSError:
+            pass
 
     def _loop(self):
         while True:
@@ -201,20 +267,31 @@ class Runner:
             self.on_change()
 
     def _run(self, task):
+        resume = self.session if self.session and time.time() - self.session_t < MEMORY else None
+        ok, text, sid = self._call(task, resume)
+        if resume and not ok and not sid and not self.cancelled:
+            note('resume failed, starting a new session')
+            ok, text, sid = self._call(task, None)
+        if sid:
+            self.session, self.session_t = sid, time.time()
+            save_session(sid, self.session_t)
+        return ok, text
+
+    def _call(self, task, resume):
         try:
             HOME.mkdir(parents=True, exist_ok=True)
             config = HOME / 'mcp.json'
             config.write_text(json.dumps({'mcpServers': {'win-fast': server_command()}}), encoding='utf-8')
-            self.proc = subprocess.Popen(build_command(config), cwd=HOME, stdin=subprocess.PIPE,
+            self.proc = subprocess.Popen(build_command(config, resume), cwd=HOME, stdin=subprocess.PIPE,
                                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                          encoding='utf-8', errors='replace', creationflags=NO_WINDOW)
             out, err = self.proc.communicate(task, timeout=TIMEOUT)
             return parse_result(self.proc.returncode, out, err)
         except subprocess.TimeoutExpired:
             _kill(self.proc)
-            return False, 'timeout'
+            return False, 'timeout', None
         except OSError as exc:
-            return False, str(exc)
+            return False, str(exc), None
         finally:
             self.proc = None
 
@@ -224,6 +301,9 @@ def _extend(u32, k32):
     u32.DefWindowProcW.restype = ctypes.c_ssize_t
     u32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
     u32.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
+    u32.WindowFromPoint.restype = wintypes.HWND
+    u32.WindowFromPoint.argtypes = [wintypes.POINT]
+    u32.mouse_event.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, ctypes.c_size_t]
     u32.GetForegroundWindow.restype = wintypes.HWND
     u32.GetShellWindow.restype = wintypes.HWND
     u32.SetForegroundWindow.argtypes = [wintypes.HWND]
@@ -250,7 +330,6 @@ def _extend(u32, k32):
                                                 wintypes.DWORD, wintypes.DWORD]
     u32.FindWindowW.restype = wintypes.HWND
     u32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
-    u32.keybd_event.argtypes = [ctypes.c_ubyte, ctypes.c_ubyte, wintypes.DWORD, ctypes.c_size_t]
     u32.LoadCursorW.restype = H
     u32.LoadCursorW.argtypes = [wintypes.HINSTANCE, ctypes.c_void_p]
     k32.GetCurrentThreadId.restype = wintypes.DWORD
@@ -294,19 +373,29 @@ class Dot:
         self.pad = round(6 * s)
         self.pad_l = round(18 * s)
         self.margin = round(16 * s)
+        self.gap = round(8 * s)
+        self.line_h = round(20 * s)
+        self.bpad = round(14 * s)
+        self.label_h = round(20 * s)
+        self.bh_max = 2 * self.bpad + self.label_h + MAX_LINES * self.line_h
         self.font = ImageFont.truetype(FONT_TEXT, round(14 * s) * SS)
         self.font_b = ImageFont.truetype(FONT, round(13.5 * s) * SS)
         self.font_chip = ImageFont.truetype(FONT, round(10.5 * s) * SS)
+        self.font_label = ImageFont.truetype(FONT, round(11 * s) * SS)
         self.field = TextField()
         self.scroll = 0.0
         self.p = 0.0
         self.target = 0
         self.alpha = 1.0
+        self.ba = 0.0
+        self.bubble = None
+        self.bubble_key = None
         self.visible = True
         self.blocked = False
         self.focused = False
         self.suppress = False
         self.pinned = False
+        self.synthetic_t = 0.0
         self.was_hovering = False
         self.hover_t = None
         self.leave_t = None
@@ -325,7 +414,8 @@ class Dot:
         self.next_place = 0.0
         self.last = time.monotonic()
         self.interval = 0.07
-        self.big = Surface(self.u32, self.g32, self.pad_l + self.we + self.pad, self.he + 2 * self.pad)
+        self.big = Surface(self.u32, self.g32, self.pad_l + self.we + self.pad,
+                           self.pad + self.bh_max + self.gap + self.he + self.pad)
         self.small = Surface(self.u32, self.g32, self.d + 2 * self.pad, self.d + 2 * self.pad)
         self.right = self.bottom = 0
         self._place()
@@ -359,14 +449,19 @@ class Dot:
         except Exception:
             pass
 
+    def _class(self, hwnd):
+        if not hwnd:
+            return '-'
+        buf = ctypes.create_unicode_buffer(64)
+        self.u32.GetClassNameW(hwnd, buf, 64)
+        return buf.value
+
     def _fullscreen(self):
         u = self.u32
         fg = u.GetForegroundWindow()
         if not fg or fg == self.hwnd or u.IsZoomed(fg):
             return False
-        buf = ctypes.create_unicode_buffer(64)
-        u.GetClassNameW(fg, buf, 64)
-        if buf.value in ('Progman', 'WorkerW', 'Shell_TrayWnd'):
+        if self._class(fg) in ('Progman', 'WorkerW', 'Shell_TrayWnd'):
             return False
         r = wintypes.RECT()
         if not u.GetWindowRect(fg, ctypes.byref(r)):
@@ -381,9 +476,14 @@ class Dot:
     def _over(self, x, y):
         x0, y0, x1, y1 = pill_rect(min(1.0, self._eased()), self.right, self.bottom, self.d, self.we, self.he)
         g = (10 if self.p <= 0 else 6) * self.s
-        return x0 - g <= x <= x1 + g and y0 - g <= y <= y1 + g
+        if x0 - g <= x <= x1 + g and y0 - g <= y <= y1 + g:
+            return True
+        if self.bubble is not None and self.ba > 0.5:
+            top = self.bottom - self.he - self.gap - self.bubble.height
+            return self.right - self.we - g <= x <= self.right + g and top - g <= y <= self.bottom - self.he
+        return False
 
-    def _activate(self, force=False):
+    def _activate(self):
         u = self.u32
         fg = u.GetForegroundWindow()
         if fg == self.hwnd:
@@ -393,23 +493,26 @@ class Dot:
         cur = self.k32.GetCurrentThreadId()
         other = u.GetWindowThreadProcessId(fg, None) if fg else 0
         attached = bool(other and other != cur and u.AttachThreadInput(cur, other, True))
-        if force:
-            u.keybd_event(0x12, 0, 0, 0)
         u.SetForegroundWindow(self.hwnd)
         u.SetFocus(self.hwnd)
-        if force:
-            u.keybd_event(0x12, 0, 2, 0)
         if attached:
             u.AttachThreadInput(cur, other, False)
-        note(f'activate force={force} attached={attached} ok={u.GetForegroundWindow() == self.hwnd} '
-             f'from={self._class(fg)}')
+        note(f'activate attached={attached} ok={u.GetForegroundWindow() == self.hwnd} from={self._class(fg)}')
 
-    def _class(self, hwnd):
-        if not hwnd:
-            return '-'
-        buf = ctypes.create_unicode_buffer(64)
-        self.u32.GetClassNameW(hwnd, buf, 64)
-        return buf.value
+    def _click_self(self):
+        u = self.u32
+        pt = wintypes.POINT()
+        u.GetCursorPos(ctypes.byref(pt))
+        hit = u.WindowFromPoint(pt) == self.hwnd
+        note(f'self click hit={hit}')
+        if not hit:
+            return
+        fg = u.GetForegroundWindow()
+        if fg and fg != self.hwnd:
+            self.prev_fg = fg
+        self.synthetic_t = time.monotonic()
+        u.mouse_event(0x0002, 0, 0, 0, 0)
+        u.mouse_event(0x0004, 0, 0, 0, 0)
 
     def _release(self):
         u = self.u32
@@ -427,13 +530,17 @@ class Dot:
             return 'working'
         return job['state'] if now - job['t'] < (8 if job['state'] == 'done' else 12) else 'idle'
 
+    def _answer(self, now):
+        job = self.runner.job
+        if job and job['state'] != 'working' and job['result'] and now - job['t'] < MEMORY:
+            return job['state'], job['result']
+        return None
+
     def _placeholder(self, now):
         job = self.runner.job
         if job and job['state'] == 'working':
             return LABELS['working'], job['task']
-        if job and now - job['t'] < 90:
-            return LABELS[job['state']], job['result']
-        if not self.focused and self.hover_t is not None and now - self.hover_t > 0.9:
+        if not self.focused and self.hover_t is not None and now - self.hover_t > 1.3:
             return '', CLICK_HINT
         return '', PLACEHOLDER
 
@@ -463,7 +570,12 @@ class Dot:
         if task == '/quit':
             self.u32.DestroyWindow(self.hwnd)
             return
-        self.runner.submit(task)
+        if task == '/new':
+            self.runner.reset()
+            self.runner.job = {'task': task, 'state': 'done', 'result': NEW_CHAT, 't': time.monotonic()}
+            self._changed()
+        else:
+            self.runner.submit(task)
         self._dismiss()
 
     def _escape(self):
@@ -527,8 +639,11 @@ class Dot:
                 if self._key(wp):
                     return 0
             if msg == 0x0201:
-                note('click')
-                self.pinned = True
+                synthetic = time.monotonic() - self.synthetic_t < 0.5
+                self.synthetic_t = 0.0
+                note(f'click synthetic={synthetic}')
+                if not synthetic:
+                    self.pinned = True
                 self.suppress = False
                 self._activate()
                 return 0
@@ -559,7 +674,7 @@ class Dot:
             self.dirty = True
             job = self.runner.job
             if job and job['state'] != 'working':
-                self.peek_until = now + 4.0
+                self.peek_until = now + peek_seconds(job['result'])
                 if job['state'] == 'error':
                     self.shake_t = now
         pt = wintypes.POINT()
@@ -593,13 +708,18 @@ class Dot:
         want = 1 if (hovering or keep or lingering or now < self.peek_until) and not self.blocked else 0
         if hovering and not self.was_hovering:
             note(f'hover focused={focused} fg={self._class(u.GetForegroundWindow())}')
-            self.focus_until = now + 0.7
+            self.focus_until = now + 1.2
             self.focus_next = now
             self.focus_tries = 0
         if hovering and not focused and self.focus_next <= now < self.focus_until:
-            self._activate(force=self.focus_tries > 0)
-            self.focus_tries += 1
-            self.focus_next = now + 0.12
+            if self.focus_tries == 0:
+                self._activate()
+                self.focus_tries = 1
+                self.focus_next = now + 0.15
+            elif self.p > 0.5 and self.focus_tries <= 3:
+                self._click_self()
+                self.focus_tries += 1
+                self.focus_next = now + 0.2
         self.was_hovering = hovering
         dt = now - self.last
         self.last = now
@@ -623,6 +743,16 @@ class Dot:
                 u.ShowWindow(self.hwnd, 4)
                 self.visible = True
         status = self._status(now)
+        answer = self._answer(now)
+        if answer != self.bubble_key:
+            self.bubble_key = answer
+            self.bubble = self._bubble(*answer) if answer else None
+            self.dirty = True
+        bgoal = 1.0 if self.bubble is not None and self.target and self.p >= 0.7 else 0.0
+        bubbling = self.ba != bgoal
+        if bubbling:
+            step = dt / (0.2 if bgoal else 0.1)
+            self.ba = min(bgoal, self.ba + step) if bgoal > self.ba else max(bgoal, self.ba - step)
         key = (status, self._placeholder(now))
         if key != self.key:
             self.key = key
@@ -633,27 +763,45 @@ class Dot:
             self.dirty = True
         shaking = self.shake_t is not None and now - self.shake_t < 0.45
         spinning = status == 'working'
-        if self.visible and (moving or fading or shaking or spinning or self.dirty):
+        if self.visible and (moving or fading or bubbling or shaking or spinning or self.dirty):
             self._render(now, status)
             self.dirty = False
         if self.alpha <= 0 and self.visible:
             u.ShowWindow(self.hwnd, 0)
             self.visible = False
-        if moving or fading or shaking or (spinning and self.p > 0):
+        if moving or fading or bubbling or shaking or (spinning and self.p > 0):
             self.interval = 1 / 60
         elif spinning or self.p > 0:
             self.interval = 1 / 30
         else:
             self.interval = 0.07
 
-    def _render(self, now, status):
-        from PIL import Image, ImageChops, ImageDraw
+    def _bubble(self, state, text):
+        from PIL import Image, ImageDraw
         s, ss = self.s, SS
-        small = self.p <= 0
-        surf = self.small if small else self.big
-        e = self._eased()
-        W, H = surf.w * ss, surf.h * ss
-        img = Image.new('RGBA', (W, H), (0, 0, 0, 0))
+        u = s * ss
+        inner = (self.we - 2 * self.bpad) * ss
+        lines = wrap(text, inner, self.font.getlength)
+        h = 2 * self.bpad + self.label_h + len(lines) * self.line_h
+        img = Image.new('RGBA', (self.we * ss, h * ss), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+        d.rounded_rectangle([0, 0, self.we * ss - 1, h * ss - 1], radius=18 * u, fill=(8, 8, 10, 238),
+                            outline=(255, 255, 255, 32), width=max(1, round(0.8 * u)))
+        x = self.bpad * ss
+        y = self.bpad * ss
+        col = COLORS[state] if state == 'error' else (255, 255, 255)
+        d.text((x, y + self.label_h * ss * 0.4), LABELS[state], font=self.font_label,
+               fill=col + (255 if state == 'error' else 135,), anchor='lm')
+        y += self.label_h * ss
+        for line in lines:
+            d.text((x, y + self.line_h * ss / 2), line, font=self.font, fill=(255, 255, 255, 238), anchor='lm')
+            y += self.line_h * ss
+        return img.reduce(ss)
+
+    def _pill(self, w, h, now, status):
+        from PIL import Image, ImageDraw
+        s, ss = self.s, SS
+        img = Image.new('RGBA', (w * ss, h * ss), (0, 0, 0, 0))
         d = ImageDraw.Draw(img)
         dx = 0.0
         if self.shake_t is not None:
@@ -662,13 +810,14 @@ class Dot:
                 dx = math.sin(st * 42) * 3.2 * s * ss * (1 - st / 0.45)
             else:
                 self.shake_t = None
-        x0, y0, x1, y1 = pill_rect(e, (surf.w - self.pad) * ss + dx, (surf.h - self.pad) * ss,
+        e = self._eased()
+        x0, y0, x1, y1 = pill_rect(e, (w - self.pad) * ss + dx, (h - self.pad) * ss,
                                    self.d * ss, self.we * ss, self.he * ss)
-        h = y1 - y0
-        d.rounded_rectangle([x0, y0, x1, y1], radius=h / 2, fill=(8, 8, 10, 238),
+        ph = y1 - y0
+        d.rounded_rectangle([x0, y0, x1, y1], radius=ph / 2, fill=(8, 8, 10, 238),
                             outline=(255, 255, 255, 32), width=max(1, round(s * ss * 0.8)))
         k = max(0.0, min(1.0, e))
-        cx, cy = x0 + h / 2, y0 + h / 2
+        cx, cy = x0 + ph / 2, y0 + ph / 2
         col = COLORS[status]
         if status == 'working':
             r = (4.4 + 2.1 * k) * s * ss
@@ -681,16 +830,31 @@ class Dot:
             d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=col + (215 if status == 'idle' else 255,))
         reveal = max(0.0, min(1.0, (self.p - 0.45) / 0.4))
         if reveal > 0:
-            self._content(img, d, x0, y0, x1, h, now, reveal)
-        img = img.reduce(ss)
+            self._content(img, d, x0, y0, x1, ph, now, reveal)
+        return img.reduce(ss)
+
+    def _render(self, now, status):
+        from PIL import Image, ImageChops
+        small = self.p <= 0 and self.ba <= 0
+        surf = self.small if small else self.big
+        if small:
+            img = self._pill(surf.w, surf.h, now, status)
+        else:
+            img = Image.new('RGBA', (surf.w, surf.h), (0, 0, 0, 0))
+            strip = self._pill(surf.w, self.he + 2 * self.pad, now, status)
+            img.paste(strip, (0, surf.h - strip.height))
+            if self.bubble is not None and self.ba > 0:
+                layer = self.bubble
+                if self.ba < 1:
+                    layer = layer.copy()
+                    layer.putalpha(layer.getchannel('A').point(lambda v, a=self.ba: int(v * a)))
+                y = surf.h - self.pad - self.he - self.gap - layer.height + round((1 - self.ba) * 8 * self.s)
+                img.alpha_composite(layer, (surf.w - self.pad - self.we, max(0, y)))
         r_, g_, b_, a_ = img.split()
         r_, g_, b_ = (ImageChops.multiply(c, a_) for c in (r_, g_, b_))
         data = Image.merge('RGBA', (b_, g_, r_, a_)).tobytes()
         ctypes.memmove(surf.bits, data, len(data))
-        if small:
-            pos = wintypes.POINT(self.right - self.d - self.pad, self.bottom - self.d - self.pad)
-        else:
-            pos = wintypes.POINT(self.right - self.we - self.pad_l, self.bottom - self.he - self.pad)
+        pos = wintypes.POINT(self.right + self.pad - surf.w, self.bottom + self.pad - surf.h)
         size = wintypes.SIZE(surf.w, surf.h)
         src = wintypes.POINT(0, 0)
         blend = BLENDFUNCTION(0, 0, max(0, min(255, round(255 * self.alpha))), 1)
@@ -714,7 +878,7 @@ class Dot:
             right -= cw + 9 * u
         tw = int(right - left)
         th = int(h)
-        if tw <= 0 or th <= 0:
+        if tw <= 0 or th <= 0 or left < 0:
             return
         layer = Image.new('RGBA', (tw, th), (0, 0, 0, 0))
         ld = ImageDraw.Draw(layer)
