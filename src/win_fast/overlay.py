@@ -7,15 +7,17 @@ import time
 from ctypes import wintypes
 
 ENABLED = os.environ.get('WIN_FAST_OVERLAY', '1') != '0'
-LABELS = {'working': 'Working', 'waiting': 'Waiting', 'error': 'Error'}
+LABELS = {'working': 'Arbeite am Desktop', 'waiting': 'Warte auf Windows', 'error': 'Schritt fehlgeschlagen'}
 COLORS = {'working': (48, 209, 88), 'waiting': (255, 159, 10), 'error': (255, 69, 58)}
 FONT = os.path.join(os.environ.get('WINDIR', r'C:\Windows'), 'Fonts', 'segoeuib.ttf')
 SS = 3
+DESKTOP_CLASS = 'winfast_island'
+NOTICE_CLASS = 'winfast_notice'
+NOTICE_SECONDS = 1.5
 
 _q = queue.Queue()
 _thread = None
 _ready = threading.Event()
-_current = [None]
 
 
 class BLENDFUNCTION(ctypes.Structure):
@@ -87,8 +89,9 @@ def ease_in_out(t):
 
 
 class Island:
-    def __init__(self):
+    def __init__(self, brief=False):
         from PIL import ImageFont
+        self.brief = brief
         self.u32, self.g32, self.k32 = _api()
         try:
             self.u32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-4))
@@ -100,12 +103,12 @@ class Island:
             dpi = 96
         s = self.s = dpi / 96
         self.h = round(36 * s)
-        self.W = round(260 * s)
+        self.W = round(330 * s)
         self.Hc = self.h + round(4 * s)
         self.font = ImageFont.truetype(FONT, round(14.5 * s) * SS)
-        self.text_w = {k: self.font.getlength(v) / SS for k, v in LABELS.items()}
+        self.text_width = 0
+        self.label = ''
         self.state = None
-        self.prev = None
         self.change_t = 0.0
         self.phase = 'hidden'
         self.phase_t = 0.0
@@ -116,19 +119,27 @@ class Island:
         self.shake_t = None
         self._window()
 
-    def target_width(self, state):
-        s = self.s
-        return round(16 * s + 13 * s + 9 * s + self.text_w[state] + 18 * s)
+    def target_width(self):
+        return round(56 * self.s + self.text_width)
+
+    def fit_label(self, label):
+        room = (self.W - round(66 * self.s)) * SS
+        if self.font.getlength(label) <= room:
+            return label
+        while label and self.font.getlength(label + '…') > room:
+            label = label[:-1]
+        return label.rstrip() + '…'
 
     def _window(self):
         u32, k32 = self.u32, self.k32
         hinst = k32.GetModuleHandleW(None)
         defproc = ctypes.cast(u32.DefWindowProcW, ctypes.c_void_p).value
+        window_class = NOTICE_CLASS if self.brief else DESKTOP_CLASS
         wc = WNDCLASSEXW(ctypes.sizeof(WNDCLASSEXW), 0, defproc, 0, 0, hinst, None, None, None, None,
-                         'winfast_island', None)
+                         window_class, None)
         u32.RegisterClassExW(ctypes.byref(wc))
         ex = 0x80000 | 0x8 | 0x80 | 0x08000000 | 0x20
-        self.hwnd = u32.CreateWindowExW(ex, 'winfast_island', 'win-fast', 0x80000000, 0, 0,
+        self.hwnd = u32.CreateWindowExW(ex, window_class, 'win-fast', 0x80000000, 0, 0,
                                         self.W, self.Hc, None, None, hinst, None)
         sw = u32.GetSystemMetrics(0)
         self.pos = wintypes.POINT((sw - self.W) // 2, round(8 * self.s))
@@ -140,33 +151,50 @@ class Island:
         self.bmp = self.g32.CreateDIBSection(self.mem, ctypes.byref(bmi), 0, ctypes.byref(self.bits), None, 0)
         self.g32.SelectObject(self.mem, self.bmp)
 
-    def set_state(self, state):
+    def desktop_status_visible(self):
+        u32 = self.u32
+        handle = u32.FindWindowExW(None, None, DESKTOP_CLASS, None)
+        while handle:
+            if u32.IsWindowVisible(handle):
+                return True
+            handle = u32.FindWindowExW(None, handle, DESKTOP_CLASS, None)
+        return False
+
+    def set_state(self, state, label):
         now = time.monotonic()
         self.hide_at = None
-        if state == 'error':
+        if state == 'error' and state != self.state:
             self.shake_t = now
+        if self.phase not in ('hidden', 'hiding') and (state, label) == (self.state, self.label):
+            return
+        self.label = self.fit_label(label)
+        self.text_width = self.font.getlength(self.label) / SS
         if self.phase in ('hidden', 'hiding'):
-            self.state, self.prev = state, None
-            self.phase, self.phase_t = 'showing', now
+            self.state = state
             self.width_from = self.width if self.phase == 'hiding' else self.h
+            self.phase, self.phase_t = 'showing', now
             self.u32.SetWindowPos(self.hwnd, wintypes.HWND(-1), self.pos.x, self.pos.y, self.W, self.Hc, 0x0010 | 0x0040)
             return
-        if state != self.state:
-            self.prev, self.state = self.state, state
-            self.change_t = now
+        self.state = state
+        self.change_t = now
+        if self.phase == 'shown':
             self.width_from = self.width
 
     def schedule_hide(self, delay):
         self.hide_at = time.monotonic() + delay
 
     def step(self):
+        if self.phase == 'hidden':
+            return False
+        if self.brief and self.desktop_status_visible():
+            self.phase = 'hidden'
+            self.u32.ShowWindow(self.hwnd, 0)
+            return False
         now = time.monotonic()
         if self.hide_at is not None and now >= self.hide_at and self.phase in ('showing', 'shown'):
             self.phase, self.phase_t, self.hide_at = 'hiding', now, None
             self.width_from = self.width
-        if self.phase == 'hidden':
-            return False
-        target = self.target_width(self.state)
+        target = self.target_width()
         if self.phase == 'showing':
             t = min(1.0, (now - self.phase_t) / 0.42)
             e = ease_out_back(t)
@@ -217,27 +245,16 @@ class Island:
         elif self.phase == 'hiding':
             reveal = max(0.0, 1.0 - (now - self.phase_t) / 0.12)
         if reveal > 0:
-            layers = [(self.state, 1.0)]
-            if self.prev and self.phase == 'shown':
-                ct = now - self.change_t
-                if ct < 0.13:
-                    layers = [(self.prev, ease_in_out(1 - ct / 0.13))]
-                elif ct < 0.3:
-                    layers = [(self.state, ease_in_out((ct - 0.13) / 0.17))]
-                else:
-                    self.prev = None
             settled = self.phase == 'shown' and now - self.change_t > 0.45
             if settled:
-                for state, a in layers:
-                    self._content(d, state, x0, y0, h, now, a * reveal)
+                self._content(d, self.state, x0, y0, h, now, reveal)
             else:
                 bx0, bx1 = int(max(0, x0)), int(min(W, x0 + w + 1))
                 by0, by1 = int(y0), int(min(H, y0 + h + 1))
                 cw, chh = bx1 - bx0, by1 - by0
                 content = Image.new('RGBA', (cw, chh), (0, 0, 0, 0))
                 cd = ImageDraw.Draw(content)
-                for state, a in layers:
-                    self._content(cd, state, x0 - bx0, y0 - by0, h, now, a * reveal)
+                self._content(cd, self.state, x0 - bx0, y0 - by0, h, now, reveal)
                 inset = 2 * s * ss
                 mask = Image.new('L', (cw, chh), 0)
                 ImageDraw.Draw(mask).rounded_rectangle([x0 - bx0 + inset, y0 - by0, x0 - bx0 + w - inset, y0 - by0 + h],
@@ -277,11 +294,15 @@ class Island:
             rr = r * 0.62
             d.ellipse([cx - rr, cy - rr, cx + rr, cy + rr], fill=col + (alpha,))
         tx = cx + r + 9 * s * ss
-        d.text((tx, cy), LABELS[state], font=self.font, fill=(255, 255, 255, alpha), anchor='lm')
+        d.text((tx, cy), self.label, font=self.font, fill=(255, 255, 255, alpha), anchor='lm')
 
 
-def _run():
-    island = Island()
+def _run(brief):
+    island = Island(brief)
+    island.u32.FindWindowExW.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR]
+    island.u32.FindWindowExW.restype = wintypes.HWND
+    island.u32.IsWindowVisible.argtypes = [wintypes.HWND]
+    island.u32.IsWindowVisible.restype = wintypes.BOOL
     _ready.set()
     msg = wintypes.MSG()
     next_frame = time.monotonic()
@@ -292,9 +313,12 @@ def _run():
             kind, val = _q.get(timeout=wait) if wait > 0 else _q.get_nowait()
             while True:
                 if kind == 'state':
-                    island.set_state(val)
+                    island.set_state(*val)
                 elif kind == 'hide':
                     island.schedule_hide(val)
+                elif kind == 'notice' and not island.desktop_status_visible():
+                    island.set_state('working', val)
+                    island.schedule_hide(NOTICE_SECONDS)
                 kind, val = _q.get_nowait()
         except queue.Empty:
             pass
@@ -311,30 +335,36 @@ def _run():
             pass
 
 
-def _start():
+def _start(brief=False):
     global _thread
     if _thread is None:
-        _thread = threading.Thread(target=_run, daemon=True, name='win-fast-island')
+        _thread = threading.Thread(target=_run, args=(brief,), daemon=True, name='win-fast-island')
         _thread.start()
         _ready.wait(3)
 
 
-def state(name):
+def state(name, detail=''):
     if not ENABLED or name not in LABELS:
         return
     try:
         _start()
-        _current[0] = name
-        _q.put(('state', name))
+        label = ' '.join(detail.split())[:100] or LABELS[name]
+        _q.put(('state', (name, label)))
     except Exception:
         pass
 
 
+def notice(text):
+    label = ' '.join(text.split())[:100]
+    if ENABLED and label:
+        _start(brief=True)
+        _q.put(('notice', label))
+
+
 def hide(delay=0.6):
     if ENABLED and _thread is not None:
-        _current[0] = None
         _q.put(('hide', delay))
 
 
 def show(text=''):
-    state('working')
+    state('working', text)

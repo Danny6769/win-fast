@@ -35,6 +35,8 @@ u32.FindWindowW.restype = wintypes.HWND
 u32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
 u32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
 u32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+u32.FindWindowExW.restype = wintypes.HWND
+u32.FindWindowExW.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR]
 
 
 class KEYBDINPUT(ctypes.Structure):
@@ -61,7 +63,7 @@ def type_text(text):
         if u32.GetForegroundWindow() == hwnd:
             send(scan=ord(ch), flags=4)
         else:
-            u32.PostMessageW(hwnd, 0x0102, ord(ch), 0)
+            u32.PostMessageW(u32.FindWindowExW(hwnd, None, 'EDIT', None), 0x0102, ord(ch), 0)
         time.sleep(0.02)
 
 
@@ -69,7 +71,7 @@ def enter():
     if u32.GetForegroundWindow() == hwnd:
         send(vk=0x0D)
     else:
-        u32.PostMessageW(hwnd, 0x0100, 0x0D, 0)
+        u32.PostMessageW(u32.FindWindowExW(hwnd, None, 'EDIT', None), 0x0100, 0x0D, 0)
 
 
 trace = []

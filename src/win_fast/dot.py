@@ -12,6 +12,10 @@ import traceback
 from ctypes import wintypes
 from pathlib import Path
 
+from . import overlay, voice
+from .codex_chat import CodexChat
+from .mdtext import GAP, Row, md_rows
+from .progress import status_text
 from .overlay import BITMAPINFOHEADER, BLENDFUNCTION, FONT, SS, WNDCLASSEXW, _api, ease_out_back
 
 CLASS = 'winfast_dot'
@@ -25,14 +29,32 @@ COMPACT_SOON = float(os.environ.get('WIN_FAST_DOT_COMPACT_SOON', '20'))
 VAULT = os.environ.get('WIN_FAST_DOT_VAULT', 'C:/Users/fortd/work/Insta/vault')
 HOME = Path(os.environ.get('APPDATA') or Path.home()) / 'win-fast' / 'dot'
 FONT_TEXT = os.path.join(os.environ.get('WINDIR', r'C:\Windows'), 'Fonts', 'segoeui.ttf')
-PLACEHOLDER = 'Aufgabe für Claude'
+FONT_FILES = {'': 'segoeui.ttf', 'b': 'seguisb.ttf', 'i': 'segoeuii.ttf', 'bi': 'seguisbi.ttf',
+              'm': 'consola.ttf', 'mb': 'consolab.ttf', 'mi': 'consolai.ttf', 'mbi': 'consolaz.ttf'}
+def selected_provider():
+    try:
+        name = (HOME / 'provider.txt').read_text(encoding='utf-8').strip()
+        if name in ('Claude', 'Codex'):
+            return name
+    except OSError:
+        pass
+    return 'Claude'
+
 CLICK_HINT = 'Klicken zum Tippen'
 NEW_CHAT = 'Neues Gespräch. Ich habe die bisherigen Aufgaben vergessen.'
-LABELS = {'working': 'Working', 'done': 'Claude', 'error': 'Error'}
 COLORS = {'idle': (255, 255, 255), 'working': (48, 209, 88), 'done': (48, 209, 88), 'error': (255, 69, 58)}
 SYSTEM = ('You are in an ongoing chat that the user types into the win-fast desktop dot. Earlier turns of this '
           'session are context: short follow-ups refer to them. Carry each task out on the Windows desktop with '
-          'the win-fast tools. Answer briefly, one to three sentences, in the language of the task. '
+          'the win-fast tools. Speak in the language of the task. Start with the answer or what happened. '
+          'Use everyday words. For routine actions and simple questions, answer in one short sentence, '
+          'or two short sentences if needed, with at most 25 words total. Examples: "Der Rechner ist offen." '
+          'and "Mit WLAN kommst du ohne Kabel ins Internet." Skip greetings, tool names, and extra follow-up '
+          'offers. If something failed, say what stopped you in plain words. Give a longer reply for '
+          'complex tasks or when the user asks for details. The dot shows Markdown (bold, lists, inline code, '
+          'code blocks, headings, tables); use it in longer replies where it helps reading. For work with several stages, send short progress '
+          'messages at real stage changes, each on its own line as STATUS: followed by what you are doing now '
+          '(for example STATUS: Ich prüfe die Tabellen in Workbench). Use the task language and no percentages. '
+          'Use the normal final answer at the end, without the STATUS prefix. '
           'Speed rule, decided by the user on 2026-11-25 for this dot only: for small, direct tasks (open, close, '
           'click, type, search, start something, a simple question) act immediately. Do not read the vault, notes, '
           'memory or project files first and run no startup checks, even where general instructions ask for a '
@@ -40,6 +62,16 @@ SYSTEM = ('You are in an ongoing chat that the user types into the win-fast desk
           'dependent steps, work on one of the user\'s projects, or facts you do not have), or you do not '
           'understand what the user means and the vault may explain it (a name, project or term you do not know). '
           'Then start at {vault}/INDEX.md and open only the matching note. '
+          'Working speed: run independent checks, commands and builds at the same time; start long commands in '
+          'the background and keep working instead of waiting for them. Check results with wait_for, ui_tree or '
+          'the element list that act returns, and take a screenshot only when those cannot show it. Never sleep '
+          'longer than 1 s and never poll in a loop: wait with wait_for, or with a background watcher that reports '
+          'when the job is done, and use the waiting time for the next independent step. When several windows share '
+          'a name, list them with the windows tool and pass the hwnd or "pid:N" as window; this dot is never the '
+          'target window. Key names: ctrl+s style combos, plus, minus, zoomin, zoomout, zoomreset, or any single '
+          'character; do not guess other names. If you can message other chats (SendMessage), hand work over with '
+          'notify_when_idle set to true and continue other work until the notice arrives, instead of checking that '
+          'chat again and again. '
           'Never write into the vault yourself. When a task leaves something that belongs in the vault (a decision '
           'of the user, a durable finding, a new state of one of the user\'s projects, or the user asks you to '
           'note or remember something), end your answer with one extra last line in exactly this form: '
@@ -57,15 +89,20 @@ SCRIBE_SYSTEM = ('You are the background vault writer of the win-fast dot. Your 
                  'suggestions as Vorschlag, never as a user decision. If the note is claimed by another writer in '
                  'Zusammenarbeit/ARBEITSSTAND.md, or nothing durable is worth recording, or the right note is '
                  'unclear, change nothing and say so. Answer with one sentence naming the file you changed.')
-VAULT_HINT = ' · Vault-Notiz im Hintergrund'
+VAULT_NOTE = 'Vault-Notiz im Hintergrund'
 NO_WINDOW = 0x08000000
 MAX_TEXT = 2000
 MAX_LINES = 9
+SCROLL_LINES = 3
+SCROLL_EASE = 14.0
+SCROLL_FADE = 8
+VOICE = voice.available() and os.environ.get('WIN_FAST_VOICE', '0') == '1'
+PROVIDER_COLORS = {'Claude': (217, 119, 87), 'Codex': (64, 140, 255)}
 ANSWER_WAIT = 0.5
-GRACE = 1.5
+GRACE = 0.3
 LINGER = 0.18
 OPEN = 0.26
-CLOSE = 0.2
+CLOSE = 0.15
 REST_AFTER = 1.2
 REST_SCALE = 0.8
 REST_ALPHA = 0.7
@@ -170,12 +207,36 @@ def wrap(text, width, measure, max_lines=MAX_LINES):
         line = word
     if line:
         lines.append(line)
-    if len(lines) > max_lines:
+    if max_lines is not None and len(lines) > max_lines:
         last = lines[max_lines - 1]
         while last and measure(last + '…') > width:
             last = last[:-1]
         lines = lines[:max_lines - 1] + [last.rstrip() + '…']
     return lines
+
+
+def plain_rows(kind, text, width, measure):
+    return [Row(kind, ((0, '', line),)) for line in wrap(text, width, lambda t: measure(t, ''), max_lines=None)]
+
+
+def bubble_rows(items, width, measure):
+    rows = []
+    if any(state in ('queued', 'working') for _, state, _, _ in items):
+        for task, _, _, _ in items:
+            if task:
+                rows += plain_rows('user', task, width, measure)
+        return rows
+    for _, state, result, vault in items:
+        if result and state in ('done', 'error'):
+            if rows:
+                rows.append(Row('text', (), 'gap', GAP))
+            if state == 'error':
+                rows += plain_rows('error', result, width, measure)
+            else:
+                rows += md_rows(result, width, measure)
+    if rows and any(vault for _, state, result, vault in items if result and state == 'done'):
+        rows.append(Row('note', ((0, '', VAULT_NOTE),)))
+    return rows
 
 
 def split_vault(text):
@@ -194,9 +255,21 @@ def scribe_command():
             '--append-system-prompt', SCRIBE_SYSTEM]
 
 
-def scribe_prompt(task, answer, memo):
-    return (f'Aufgabe des Nutzers im win-fast Dot: {task}\nAntwort des Dot-Claude: {answer}\n'
+def scribe_prompt(task, answer, memo, provider='Claude'):
+    return (f'Aufgabe des Nutzers im win-fast Dot: {task}\nAntwort des Dot-{provider}: {answer}\n'
             f'Festzuhalten: {memo}\nDatum: {time.strftime("%d.%m.%Y")}')
+
+
+def caret_index(text, units):
+    return len(text.encode('utf-16-le')[:max(0, units) * 2].decode('utf-16-le', 'ignore'))
+
+
+def provider_spot(width, height, pad, he, we, scale):
+    return width - pad - we + 22 * scale, height - pad - he / 2, 14 * scale
+
+
+def mic_spot(width, height, pad, he, scale):
+    return width - pad - 26 * scale, height - pad - he / 2, 15 * scale
 
 
 def peek_seconds(text):
@@ -217,7 +290,8 @@ def server_command():
 
 def stream_command(config, resume=None):
     cmd = [claude_exe(), '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
-           '--model', MODEL, '--mcp-config', str(config), '--strict-mcp-config', '--allowedTools', 'mcp__win-fast', '--permission-mode', 'bypassPermissions']
+           '--replay-user-messages', '--model', MODEL, '--mcp-config', str(config), '--strict-mcp-config',
+           '--allowedTools', 'mcp__win-fast', '--permission-mode', 'bypassPermissions']
     if VAULT and Path(VAULT).is_dir():
         cmd += ['--add-dir', VAULT]
     if resume:
@@ -230,6 +304,26 @@ def user_line(task):
     return json.dumps({'type': 'user', 'message': message}) + '\n'
 
 
+def replay_text(event):
+    if event.get('type') != 'user' or not event.get('isReplay'):
+        return None
+    content = (event.get('message') or {}).get('content')
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return ''.join(b.get('text', '') for b in content if isinstance(b, dict) and b.get('type') == 'text')
+    return None
+
+
+def own_replay(event, task):
+    text = replay_text(event)
+    if text is None:
+        return False
+    if task.startswith('/') and '<local-command-stdout>' in text:
+        return True
+    return text.strip() == task.strip()
+
+
 def final_text(event):
     if event.get('parent_tool_use_id'):
         return ''
@@ -238,6 +332,16 @@ def final_text(event):
         return ''
     text = ' '.join(str(b.get('text') or '') for b in blocks if isinstance(b, dict) and b.get('type') == 'text')
     return ' '.join(text.split())
+
+
+def claude_status(event):
+    if event.get('parent_tool_use_id'):
+        return ''
+    blocks = (event.get('message') or {}).get('content')
+    if not isinstance(blocks, list):
+        return ''
+    return next((detail for b in blocks if isinstance(b, dict) and b.get('type') == 'text'
+                 if (detail := status_text(b.get('text')))), '')
 
 
 def result_of(event):
@@ -288,25 +392,41 @@ def compact_due(context, idle, soon):
     return idle >= (COMPACT_SOON if soon or context >= COMPACT_MAX else COMPACT_IDLE)
 
 
-def log(task, state, result):
+def log(task, state, result, directory=None):
+    directory = directory or HOME
     try:
-        HOME.mkdir(parents=True, exist_ok=True)
-        with open(HOME / 'tasks.log', 'a', encoding='utf-8') as f:
+        directory.mkdir(parents=True, exist_ok=True)
+        with open(directory / 'tasks.log', 'a', encoding='utf-8') as f:
             f.write(f'{time.strftime("%Y-%m-%d %H:%M:%S")}\t{state}\t{task}\t{result}\n')
     except OSError:
         pass
 
 
-def note(msg):
+NOTES = queue.Queue()
+
+
+def write_note(line):
     try:
         HOME.mkdir(parents=True, exist_ok=True)
         path = HOME / 'dot.log'
         if path.exists() and path.stat().st_size > 262144:
             path.write_text('', encoding='utf-8')
         with open(path, 'a', encoding='utf-8') as f:
-            f.write(f'{time.strftime("%Y-%m-%d %H:%M:%S")} {msg}\n')
+            f.write(line)
     except OSError:
         pass
+
+
+def _note_writer():
+    while True:
+        write_note(NOTES.get())
+
+
+def note(msg):
+    NOTES.put(f'{time.strftime("%Y-%m-%d %H:%M:%S")} {msg}\n')
+
+
+threading.Thread(target=_note_writer, daemon=True, name='win-fast-dot-notes').start()
 
 
 def _kill(proc):
@@ -355,14 +475,14 @@ class Scribe:
         self.busy = False
         threading.Thread(target=self._loop, daemon=True, name='win-fast-dot-scribe').start()
 
-    def submit(self, task, answer, memo):
-        self.items.put((task, answer, memo))
+    def submit(self, task, answer, memo, provider='Claude'):
+        self.items.put((task, answer, memo, provider))
 
     def _loop(self):
         while True:
-            task, answer, memo = self.items.get()
+            task, answer, memo, provider = self.items.get()
             self.busy = True
-            outcome = self._write(task, answer, memo)
+            outcome = self._write(task, answer, memo, provider)
             self.busy = False
             note(f'vault: {outcome}')
             try:
@@ -371,7 +491,7 @@ class Scribe:
             except OSError:
                 pass
 
-    def _write(self, task, answer, memo):
+    def _write(self, task, answer, memo, provider):
         if not (VAULT and Path(VAULT).is_dir()):
             return 'kein Vault-Ordner gefunden'
         proc = None
@@ -380,7 +500,7 @@ class Scribe:
                                     stderr=subprocess.DEVNULL, text=True, encoding='utf-8', errors='replace',
                                     creationflags=NO_WINDOW)
             tie_to_parent(proc)
-            out, _ = proc.communicate(scribe_prompt(task, answer, memo), timeout=SCRIBE_TIMEOUT)
+            out, _ = proc.communicate(scribe_prompt(task, answer, memo, provider), timeout=SCRIBE_TIMEOUT)
             try:
                 ok, text, _ = result_of(json.loads(out))
             except (ValueError, TypeError, AttributeError):
@@ -399,6 +519,7 @@ class Engine:
         self.events = queue.Queue()
         self.context = 0
         self.compacted = None
+        self.replays = False
 
     def alive(self):
         return self.proc is not None and self.proc.poll() is None
@@ -409,8 +530,10 @@ class Engine:
         config = HOME / 'mcp.json'
         config.write_text(json.dumps({'mcpServers': {'win-fast': server_command()}}), encoding='utf-8')
         events = queue.Queue()
+        cmd = stream_command(config, resume)
+        self.replays = '--replay-user-messages' in cmd
         with open(HOME / 'claude.err', 'w', encoding='utf-8') as err:
-            proc = subprocess.Popen(stream_command(config, resume), cwd=HOME, stdin=subprocess.PIPE,
+            proc = subprocess.Popen(cmd, cwd=HOME, stdin=subprocess.PIPE,
                                     stdout=subprocess.PIPE, stderr=err, text=True, encoding='utf-8',
                                     errors='replace', creationflags=NO_WINDOW)
         tied = tie_to_parent(proc)
@@ -436,7 +559,7 @@ class Engine:
         proc, self.proc = self.proc, None
         _kill(proc)
 
-    def ask(self, task, on_answer, on_working):
+    def ask(self, task, on_answer, on_working, on_progress=None):
         proc, events = self.proc, self.events
         try:
             proc.stdin.write(user_line(task))
@@ -444,7 +567,7 @@ class Engine:
         except (OSError, ValueError, AttributeError):
             return None
         deadline = time.monotonic() + TIMEOUT
-        acted = answered = False
+        acted = answered = mine = False
         pending = None
         pending_t = 0.0
         while True:
@@ -464,17 +587,30 @@ class Engine:
             if event is None:
                 return (False, 'Claude wurde unterbrochen', None) if acted else None
             kind = event.get('type')
-            if kind == 'result':
-                return result_of(event)
             if kind == 'system' and event.get('subtype') == 'compact_boundary':
                 self.compacted = event.get('compact_metadata') or {}
                 self.context = 0
+            if not mine:
+                if own_replay(event, task):
+                    mine = self.replays = True
+                    continue
+                if replay_text(event) is not None:
+                    self.replays = True
+                    continue
+                if self.replays:
+                    continue
+            if kind == 'result':
+                return result_of(event)
             if kind not in ('assistant', 'user'):
                 continue
             if kind == 'assistant':
                 self.context = context_of(event) or self.context
             acted = True
-            text = final_text(event) if kind == 'assistant' else ''
+            detail = claude_status(event) if kind == 'assistant' else ''
+            if detail and on_progress:
+                on_progress(detail)
+                answered = False
+            text = final_text(event) if kind == 'assistant' and not detail else ''
             if text:
                 pending, pending_t = text, time.monotonic()
             else:
@@ -487,7 +623,13 @@ class Engine:
 class Runner:
     def __init__(self, on_change):
         self.tasks = queue.Queue()
-        self.job = None
+        self.jobs = {}
+        self.chats = {}
+        self.current = None
+        self.provider = selected_provider()
+        self.running_provider = None
+        self.codex = CodexChat(HOME.parent / 'bibble-codex')
+        self.closing = False
         self.busy = False
         self.cancelled = False
         self.on_change = on_change
@@ -500,23 +642,61 @@ class Runner:
         self.compact_retry = 0.0
         threading.Thread(target=self._loop, daemon=True, name='win-fast-dot-runner').start()
 
+    @property
+    def job(self):
+        return self.jobs.get(self.provider)
+
+    @property
+    def chat(self):
+        return self.chats.get(self.provider)
+
+    def _queue_message(self, task, provider):
+        chat = self.chats.get(provider)
+        if not chat or not any(item['state'] in ('queued', 'working') for item in chat['items']):
+            chat = self.chats[provider] = {'items': [], 't': 0.0}
+        chat['items'].append({'task': task, 'state': 'queued', 'result': '', 'vault': False})
+        chat['t'] = time.monotonic()
+
+    def _take_message(self, task, provider):
+        chat = self.chats.get(provider)
+        item = None
+        if chat:
+            item = next((i for i in chat['items'] if i['state'] == 'queued' and i['task'] == task), None)
+        if item is None:
+            self._queue_message(task, provider)
+            item = self.chats[provider]['items'][-1]
+        self.current = item
+
+    def switch(self):
+        provider = 'Codex' if self.provider == 'Claude' else 'Claude'
+        HOME.mkdir(parents=True, exist_ok=True)
+        temporary = HOME / 'provider.tmp'
+        temporary.write_text(provider, encoding='utf-8')
+        temporary.replace(HOME / 'provider.txt')
+        self.provider = provider
+        self.on_change()
+
     def submit(self, task):
         self.last_task = time.monotonic()
-        self.tasks.put(('task', task))
-        if not self.busy:
-            self._set(task, 'working')
+        self._queue_message(task, self.provider)
+        if self.running_provider != self.provider:
+            self._set(task, 'working', provider=self.provider)
+        self.tasks.put(('task', task, self.provider))
 
     def new_chat(self):
-        self.tasks.put(('new', None))
+        self.tasks.put(('new', None, self.provider))
 
     def cancel(self):
-        proc = self.engine.proc
-        if self.busy and proc and proc.poll() is None:
+        if self.busy and self.running_provider == self.provider:
             self.cancelled = True
+            proc = self.codex.proc if self.provider == 'Codex' else self.engine.proc
             _kill(proc)
 
     def shutdown(self):
+        self.closing = self.cancelled = True
+        _kill(self.codex.proc)
         self.engine.stop()
+        self.tasks.put(('stop', None, self.provider))
 
     def _fresh(self):
         return self.session if self.session and time.time() - self.session_t < MEMORY else None
@@ -529,9 +709,24 @@ class Runner:
             note(f'engine start failed: {exc}')
             return False
 
-    def _set(self, task, state, result='', vault=False):
-        self.job = {'task': task, 'state': state, 'result': result, 'vault': vault, 't': time.monotonic()}
-        self.on_change()
+    def _set(self, task, state, result='', vault=False, provider=None):
+        provider = provider or self.running_provider or self.provider
+        now = time.monotonic()
+        self.jobs[provider] = {'task': task, 'state': state, 'result': result, 'vault': vault, 't': now}
+        if task == '/new':
+            self.chats[provider] = {'items': [{'task': None, 'state': state, 'result': result, 'vault': False}],
+                                    't': now}
+        elif provider == self.running_provider and self.current is not None and self.current['task'] == task:
+            self.current.update(state=state, result=result, vault=vault)
+            self.chats[provider]['t'] = now
+        if provider == self.provider:
+            self.on_change()
+
+    def _progress(self, task, provider, text):
+        if not (self.cancelled or self.closing) and self.running_provider == provider:
+            self._set(task, 'working', provider=provider)
+            if provider == self.provider:
+                overlay.notice(text)
 
     def _compact(self):
         now = time.monotonic()
@@ -560,9 +755,20 @@ class Runner:
         self.engine.context = saved_context() if resume else 0
         while True:
             try:
-                kind, task = self.tasks.get(timeout=5)
+                kind, task, provider = self.tasks.get(timeout=5)
             except queue.Empty:
                 self._compact()
+                continue
+            if self.closing:
+                return
+            self.running_provider = provider
+            if kind == 'new' and provider == 'Codex':
+                try:
+                    self.codex.reset()
+                    self._set('/new', 'done', NEW_CHAT)
+                except OSError as exc:
+                    self._set('/new', 'error', str(exc))
+                self.running_provider = None
                 continue
             if kind == 'new':
                 self.session, self.session_t = None, 0.0
@@ -572,21 +778,37 @@ class Runner:
                     pass
                 self._warm(None)
                 self._set('/new', 'done', NEW_CHAT)
+                self.running_provider = None
                 continue
             self.cancelled = False
+            self._take_message(task, provider)
             self._set(task, 'working')
             self.busy = True
-            ok, result = self._run(task)
+            if provider == 'Codex':
+                self.memo = ''
+                try:
+                    instructions = ('You are Bibble using Codex. Use only this Codex conversation for chat history. '
+                                    + SYSTEM.format(vault=VAULT))
+                    ok, result = self.codex.ask(task, server_command(), instructions, TIMEOUT, tie_to_parent,
+                                                _kill, lambda: self.cancelled or self.closing,
+                                                lambda text, t=task, p=provider: self._progress(t, p, text))
+                    if ok:
+                        result, self.memo = split_vault(result)
+                except (OSError, ValueError, KeyError, TypeError) as exc:
+                    ok, result = False, f'Codex: {exc}'
+            else:
+                ok, result = self._run(task)
             self.busy = False
             if self.cancelled:
                 ok, result = False, 'stopped'
             state = 'done' if ok else 'error'
-            log(task, state, result)
+            log(task, state, result, self.codex.directory if provider == 'Codex' else HOME)
             vault = bool(ok and self.memo)
             if vault:
-                self.scribe.submit(task, result, self.memo)
+                self.scribe.submit(task, result, self.memo, provider)
             self._set(task, state, result, vault)
-            if not self.engine.alive():
+            self.running_provider = self.current = None
+            if not self.closing and not self.engine.alive():
                 self._warm(self._fresh())
 
     def _run(self, task):
@@ -606,12 +828,19 @@ class Runner:
             if not self.cancelled:
                 self._set(task, 'working')
 
-        reply = self.engine.ask(task, answer, working)
+        def progress(text):
+            self._progress(task, 'Claude', text)
+
+        reply = self.engine.ask(task, answer, working, progress)
+        if reply is None and not self.cancelled and self._fresh():
+            note('engine lost before the task started, resuming the session')
+            if self._warm(self._fresh()):
+                reply = self.engine.ask(task, answer, working, progress)
         if reply is None and not self.cancelled:
             note('engine lost before the task started, opening a new session')
             self.session = None
             if self._warm(None):
-                reply = self.engine.ask(task, answer, working)
+                reply = self.engine.ask(task, answer, working, progress)
         if reply is None:
             return False, 'stopped' if self.cancelled else 'Claude konnte nicht gestartet werden'
         ok, text, sid = reply
@@ -638,6 +867,7 @@ def _extend(u32, k32):
     u32.SetForegroundWindow.argtypes = [wintypes.HWND]
     u32.SetFocus.restype = wintypes.HWND
     u32.SetFocus.argtypes = [wintypes.HWND]
+    u32.HideCaret.argtypes = [wintypes.HWND]
     u32.GetWindowThreadProcessId.restype = wintypes.DWORD
     u32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
     u32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
@@ -647,6 +877,15 @@ def _extend(u32, k32):
     u32.GetClipboardData.restype = H
     u32.GetClipboardData.argtypes = [wintypes.UINT]
     u32.IsWindow.argtypes = [wintypes.HWND]
+    u32.SetWindowLongPtrW.restype = ctypes.c_void_p
+    u32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_void_p]
+    u32.CallWindowProcW.restype = ctypes.c_ssize_t
+    u32.CallWindowProcW.argtypes = [ctypes.c_void_p, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    u32.SendMessageW.restype = ctypes.c_ssize_t
+    u32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    u32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+    u32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    u32.SetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPCWSTR]
     u32.IsHungAppWindow.argtypes = [wintypes.HWND]
     u32.IsZoomed.argtypes = [wintypes.HWND]
     u32.SystemParametersInfoW.argtypes = [wintypes.UINT, wintypes.UINT, ctypes.c_void_p, wintypes.UINT]
@@ -660,6 +899,7 @@ def _extend(u32, k32):
                                                 wintypes.DWORD, wintypes.DWORD]
     u32.FindWindowW.restype = wintypes.HWND
     u32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+    u32.keybd_event.argtypes = [ctypes.c_ubyte, ctypes.c_ubyte, wintypes.DWORD, ctypes.c_size_t]
     u32.LoadCursorW.restype = H
     u32.LoadCursorW.argtypes = [wintypes.HINSTANCE, ctypes.c_void_p]
     k32.GetCurrentThreadId.restype = wintypes.DWORD
@@ -713,6 +953,10 @@ class Dot:
         self.font_b = ImageFont.truetype(FONT, round(13.5 * s) * SS)
         self.font_chip = ImageFont.truetype(FONT, round(10.5 * s) * SS)
         self.font_label = ImageFont.truetype(FONT, round(11 * s) * SS)
+        self.md_fonts = {}
+        self.code_pad = round(4 * s) * SS
+        self.bubble_h = 0
+        self.bubble_edges = {0}
         self.field = TextField()
         self.scroll = 0.0
         self.p = 0.0
@@ -724,6 +968,9 @@ class Dot:
         self.peek_seen = False
         self.bubble = None
         self.bubble_key = None
+        self.bubble_lines = []
+        self.scroll_y = self.scroll_goal = 0.0
+        self.bubble_text = self.bubble_back = self.bubble_fade = None
         self.visible = True
         self.blocked = False
         self.focused = False
@@ -755,6 +1002,15 @@ class Dot:
         self.body_key = self.body_img = self.content_key = self.content_img = None
         self.frame_t = time.monotonic()
         self.where = ''
+        self.switch_t = 0.0
+        self.voice_until = 0.0
+        self.voice_state = ''
+        self.voice_result = None
+        self.voice_error = None
+        self.voice_submit = False
+        self.recorder = voice.Recorder(on_limit=lambda: self._changed())
+        self.transcriber = voice.Transcriber()
+        self.surf = self.small
         threading.Thread(target=self._watch, daemon=True, name='win-fast-dot-watch').start()
         self.right = self.bottom = 0
         self._place()
@@ -771,6 +1027,11 @@ class Dot:
         x, y = self.right - self.w0 - self.pad, self.bottom - self.h0 - self.pad
         self.hwnd = u32.CreateWindowExW(0x80000 | 0x8 | 0x80, CLASS, 'win-fast dot', 0x80000000, x, y,
                                         self.small.w, self.small.h, None, None, hinst, None)
+        self.edit = u32.CreateWindowExW(0, 'EDIT', '', 0x40000000 | 0x10000000 | 0x0080, -16, -16, 4, 4,
+                                        self.hwnd, None, hinst, None)
+        u32.SendMessageW(self.edit, 0x00C5, MAX_TEXT, 0)
+        self._edit_proc = WNDPROC(self._editproc)
+        self._edit_old = u32.SetWindowLongPtrW(self.edit, -4, ctypes.cast(self._edit_proc, ctypes.c_void_p).value)
         u32.SetWindowPos(self.hwnd, wintypes.HWND(-1), x, y, self.small.w, self.small.h, 0x0010 | 0x0040)
 
     def _place(self):
@@ -821,15 +1082,57 @@ class Dot:
             return ease_out_back(self.p, 0.6)
         return self.p * self.p * (3 - 2 * self.p)
 
+    def _over_bubble(self, x, y, margin=0):
+        if self.bubble is None or self.ba <= 0.5:
+            return False
+        bottom = self.bottom - self.he - self.gap + round((1 - self.ba) * 8 * self.s)
+        return (self.right - self.we - margin <= x <= self.right + margin
+                and bottom - self.bubble.height - margin <= y <= bottom + margin)
+
     def _over(self, x, y):
         x0, y0, x1, y1 = pill_rect(min(1.0, self._eased()), self.right, self.bottom, self.w0, self.h0, self.we, self.he)
         g = (10 if self.p <= 0 else 6) * self.s
-        if x0 - g <= x <= x1 + g and y0 - g <= y <= y1 + g:
-            return True
-        if self.bubble is not None and self.ba > 0.5:
-            top = self.bottom - self.he - self.gap - self.bubble.height
-            return self.right - self.we - g <= x <= self.right + g and top - g <= y <= self.bottom - self.he
-        return False
+        return (x0 - g <= x <= x1 + g and y0 - g <= y <= y1 + g) or self._over_bubble(x, y, g)
+
+    def _scroll_bubble(self, wp, lp):
+        x = ctypes.c_short(lp & 0xFFFF).value
+        y = ctypes.c_short((lp >> 16) & 0xFFFF).value
+        limit = self._scroll_limit()
+        if limit <= 0 or not self._over_bubble(x, y):
+            return False
+        delta = ctypes.c_short((wp >> 16) & 0xFFFF).value
+        self.scroll_goal = max(0.0, min(limit, self.scroll_goal - delta / 120 * SCROLL_LINES * self.line_h))
+        self.dirty = True
+        return True
+
+    def _scroll_limit(self):
+        return max(0, self.bubble_h - MAX_LINES * self.line_h)
+
+    def _md_font(self, style):
+        mono = 'c' in style or 'k' in style
+        key = ('m' if mono else '') + ('b' if 'b' in style else '') + ('i' if 'i' in style else '')
+        size = 13 if mono else 15.5 if 'h' in style else 14
+        font = self.md_fonts.get((key, size))
+        if font is None:
+            from PIL import ImageFont
+            try:
+                font = ImageFont.truetype(os.path.join(os.path.dirname(FONT_TEXT), FONT_FILES[key]),
+                                          round(size * self.s) * SS)
+            except OSError:
+                font = self.font
+            self.md_fonts[(key, size)] = font
+        return font
+
+    def _measure(self, text, style=''):
+        width = self._md_font(style).getlength(text)
+        return width + 2 * self.code_pad if 'c' in style else width
+
+    def _scroll_step(self, dt):
+        diff = self.scroll_goal - self.scroll_y
+        if not diff:
+            return False
+        self.scroll_y = self.scroll_goal if abs(diff) < 0.5 else self.scroll_y + diff * (1 - math.exp(-dt * SCROLL_EASE))
+        return True
 
     def _activate(self):
         u = self.u32
@@ -855,8 +1158,8 @@ class Dot:
         if fg and fg != self.hwnd:
             self.prev_fg = fg
         self.synthetic_t = time.monotonic()
-        u.mouse_event(0x0002, 0, 0, 0, 0)
-        u.mouse_event(0x0004, 0, 0, 0, 0)
+        threading.Thread(target=lambda: (u.mouse_event(0x0002, 0, 0, 0, 0), u.mouse_event(0x0004, 0, 0, 0, 0)),
+                         daemon=True).start()
 
     def _release(self):
         u = self.u32
@@ -878,18 +1181,30 @@ class Dot:
         return job['state'] if now - job['t'] < (8 if job['state'] == 'done' else 12) else 'idle'
 
     def _answer(self, now):
-        job = self.runner.job
-        if job and job['state'] != 'working' and job['result'] and now - job['t'] < MEMORY:
-            return job['state'], job['result'], bool(job.get('vault'))
-        return None
+        chat = self.runner.chat
+        if not chat or not chat['items']:
+            return None
+        items = tuple((i['task'], i['state'], i['result'], bool(i['vault'])) for i in list(chat['items']))
+        busy = any(state in ('queued', 'working') for _, state, _, _ in items)
+        if not busy and now - chat['t'] >= MEMORY:
+            return None
+        return self.runner.provider, items
 
     def _placeholder(self, now):
         job = self.runner.job
+        if self.voice_state == 'listening':
+            if not getattr(self.recorder, 'ready', True):
+                return 'Mikrofon', 'startet'
+            return 'Hört zu', 'Klick aufs Mikrofon oder Enter, Esc bricht ab'
+        if self.voice_state == 'transcribing':
+            return 'Schreibt', 'Sprache wird erkannt'
+        if self.voice_error:
+            return 'Mikrofon', self.voice_error[0]
         if job and job['state'] == 'working':
-            return LABELS['working'], job['task']
+            return '', ''
         if not self.focused and self.hover_t is not None and now - self.hover_t > 1.3:
             return '', CLICK_HINT
-        return '', PLACEHOLDER
+        return '', 'Aufgabe für Bibble'
 
     def _chip(self):
         if not self.focused:
@@ -904,15 +1219,19 @@ class Dot:
         self.caret_t = time.monotonic()
 
     def _dismiss(self):
+        if self.voice_state == 'listening':
+            self._voice_stop(cancel=True)
         self.suppress = True
         self.pinned = False
         self.peek_until = 0.0
+        self.voice_until = 0.0
 
     def _submit(self):
         task = self.field.text.strip()
         if not task:
             return
         self.field.clear()
+        self._push()
         if task == '/quit':
             self.u32.DestroyWindow(self.hwnd)
             return
@@ -929,69 +1248,162 @@ class Dot:
         else:
             self._dismiss()
 
-    def _clipboard(self):
-        u, k = self.u32, self.k32
-        if not u.OpenClipboard(self.hwnd):
-            return ''
-        try:
-            h = u.GetClipboardData(13)
-            p = k.GlobalLock(h) if h else None
-            if not p:
-                return ''
-            try:
-                return ctypes.wstring_at(p)
-            finally:
-                k.GlobalUnlock(h)
-        finally:
-            u.CloseClipboard()
+    def _pull(self):
+        u = self.u32
+        n = u.GetWindowTextLengthW(self.edit)
+        buf = ctypes.create_unicode_buffer(n + 1)
+        u.GetWindowTextW(self.edit, buf, n + 1)
+        text = buf.value
+        caret = caret_index(text, (u.SendMessageW(self.edit, 0x00B0, 0, 0) >> 16) & 0xFFFF)
+        if text != self.field.text or caret != self.field.caret:
+            if text != self.field.text and self.voice_until:
+                self.voice_until = time.monotonic() + 15.0
+            self.field.text, self.field.caret = text, caret
+            self._typed()
 
-    def _key(self, vk):
-        ctrl = self.u32.GetKeyState(0x11) < 0
+    def _push(self):
+        u = self.u32
+        u.SetWindowTextW(self.edit, self.field.text)
+        at = len(self.field.text[:self.field.caret].encode('utf-16-le')) // 2
+        u.SendMessageW(self.edit, 0x00B1, at, at)
+
+    def _voice(self):
+        self.pinned = True
+        self.suppress = False
+        self.dirty = True
+        self.u32.SetFocus(self.edit)
+        if self.voice_state == 'listening':
+            self._voice_stop()
+        elif not self.voice_state:
+            self._voice_start()
+
+    def _voice_start(self):
+        self.voice_submit = False
+        self.voice_error = None
+        try:
+            self.recorder.start()
+        except OSError as exc:
+            self._voice_fail(str(exc))
+            return
+        self.voice_state = 'listening'
+        self.voice_until = time.monotonic() + 3600.0
+        self.transcriber.warm()
+        note('voice listening')
+
+    def _voice_stop(self, cancel=False):
+        if self.voice_state != 'listening':
+            return
+        self.voice_state = '' if cancel else 'transcribing'
+        threading.Thread(target=self._voice_work, args=(cancel,), daemon=True, name='win-fast-voice').start()
+        if cancel:
+            self.voice_until = 0.0
+            note('voice cancelled')
+
+    def _voice_work(self, cancel):
+        try:
+            pcm = self.recorder.stop()
+            if cancel:
+                return
+            t0 = time.monotonic()
+            text = self.transcriber.transcribe(pcm)
+            note(f'voice {len(pcm) / 32000:.1f}s audio -> {len(text)} chars in {time.monotonic() - t0:.1f}s')
+            self.voice_result = ('ok', text)
+        except Exception as exc:
+            note(f'voice failed: {exc}')
+            self.voice_result = ('error', str(exc))
+        self._changed()
+
+    def _voice_fail(self, message):
+        self.voice_state = ''
+        self.voice_until = 0.0
+        self.voice_error = (message, time.monotonic() + 6.0)
+        self.dirty = True
+        note(f'voice failed: {message}')
+
+    def _voice_finish(self):
+        kind, text = self.voice_result
+        self.voice_result = None
+        self.voice_state = ''
+        self.voice_until = 0.0
+        if kind == 'error':
+            self._voice_fail(text)
+            return
         f = self.field
-        if vk == 0x0D:
-            self._submit()
-        elif vk == 0x1B:
-            self._escape()
-        elif vk == 0x08:
-            f.backspace(ctrl)
-        elif vk == 0x2E:
-            f.delete()
-        elif vk == 0x25:
-            f.move(-1)
-        elif vk == 0x27:
-            f.move(1)
-        elif vk == 0x24:
-            f.home()
-        elif vk == 0x23:
-            f.end()
-        elif vk == 0x56 and ctrl:
-            f.insert(self._clipboard())
-        else:
-            return False
+        f.text, f.caret = voice.join_text(f.text[:f.caret], text, f.text[f.caret:])
+        self._push()
         self._typed()
-        return True
+        if self.voice_submit and f.text.strip():
+            self._submit()
 
-    def _wndproc(self, hwnd, msg, wp, lp):
+    def _editproc(self, hwnd, msg, wp, lp):
         try:
-            if self.suppress and msg in (0x0100, 0x0102):
+            if msg == 0x020A and self._scroll_bubble(wp, lp):
                 return 0
-            if msg == 0x0102:
-                self.chars += 1
-                self.field.char(wp)
-                self._typed()
+            if msg == 0x0007:
+                result = self.u32.CallWindowProcW(self._edit_old, hwnd, msg, wp, lp)
+                self.u32.HideCaret(hwnd)
+                return result
+            if msg in (0x0100, 0x0102) and self.suppress:
                 return 0
             if msg == 0x0100:
                 self.keys += 1
-                if self._key(wp):
+                if wp == 0x0D:
+                    self._pull()
+                    if self.voice_state:
+                        self.voice_submit = True
+                        self._voice_stop()
+                    else:
+                        self._submit()
                     return 0
+                if wp == 0x1B:
+                    self._pull()
+                    if self.voice_state == 'listening':
+                        self._voice_stop(cancel=True)
+                    else:
+                        self._escape()
+                    return 0
+                if wp == 0x20 and VOICE and self.u32.GetKeyState(0x11) < 0:
+                    self._voice()
+                    return 0
+                if wp == 0x08 and self.u32.GetKeyState(0x11) < 0:
+                    self._pull()
+                    self.field.backspace(True)
+                    self._push()
+                    self._typed()
+                    return 0
+            if msg == 0x0102:
+                if wp in (10, 13, 27, 127) or (wp == 0x20 and VOICE and self.u32.GetKeyState(0x11) < 0):
+                    return 0
+                self.chars += 1
+        except Exception:
+            pass
+        return self.u32.CallWindowProcW(self._edit_old, hwnd, msg, wp, lp)
+
+    def _wndproc(self, hwnd, msg, wp, lp):
+        try:
+            if msg == 0x020A and self._scroll_bubble(wp, lp):
+                return 0
+            if msg == 0x0007:
+                self.u32.SetFocus(self.edit)
+                return 0
             if msg == 0x0201:
                 synthetic = time.monotonic() - self.synthetic_t < 0.5
                 self.synthetic_t = 0.0
                 note(f'click synthetic={synthetic}')
-                if not synthetic:
-                    self.pinned = True
                 self.suppress = False
                 self._activate()
+                self.u32.SetFocus(self.edit)
+                if not synthetic and self.p >= 1:
+                    x, y = ctypes.c_short(lp & 0xFFFF).value, ctypes.c_short((lp >> 16) & 0xFFFF).value
+                    mx, my, r = mic_spot(self.surf.w, self.surf.h, self.pad, self.he, self.s)
+                    px, py, pr = provider_spot(self.surf.w, self.surf.h, self.pad, self.he, self.we, self.s)
+                    if math.hypot(x - px, y - py) <= pr:
+                        self.runner.switch()
+                        self.switch_t = time.monotonic()
+                        self.dirty = True
+                        note(f'provider switched to {self.runner.provider}')
+                    elif VOICE and math.hypot(x - mx, y - my) <= r:
+                        self._voice()
                 return 0
             if msg in (0x0104, 0x0105) or (msg == 0x0112 and (wp & 0xFFF0) == 0xF100):
                 self.syskeys += msg == 0x0104
@@ -1009,6 +1421,16 @@ class Dot:
     def tick(self):
         now = self.frame_t = time.monotonic()
         u = self.u32
+        self._pull()
+        if self.voice_result is not None:
+            self._voice_finish()
+        if self.voice_state == 'listening' and not self.recorder.running:
+            self._voice_stop()
+        if self.voice_error and now >= self.voice_error[1]:
+            self.voice_error = None
+            self.dirty = True
+        if self.voice_state:
+            self.dirty = True
         if now >= self.next_place:
             self.next_place = now + 2.0
             self._place()
@@ -1057,14 +1479,18 @@ class Dot:
                 self.peek_seen = True
             elif self.peek_seen and not over and not lingering:
                 self.peek_until = 0.0
-        want = 1 if (hovering or keep or lingering or now < self.peek_until) and not self.blocked else 0
+        if self.voice_until and now >= self.voice_until:
+            self.voice_until = 0.0
+            self.dirty = True
+        voice = bool(self.voice_until) and not self.suppress
+        want = 1 if (hovering or keep or lingering or voice or now < self.peek_until) and not self.blocked else 0
         if hovering and not self.was_hovering:
             note(f'hover focused={focused} fg={self._class(u.GetForegroundWindow())}')
             self.focus_until = now + 1.2
             self.focus_next = now
             self.focus_tries = 0
         if hovering and not focused and self.focus_next <= now < self.focus_until:
-            if self.p > 0.2 and self.focus_tries <= 3:
+            if self.p >= 1 and self.focus_tries <= 3:
                 self._click_self()
                 self.focus_tries += 1
                 self.focus_next = now + 0.2
@@ -1076,7 +1502,9 @@ class Dot:
                  f'suppress={self.suppress} blocked={self.blocked} text={len(self.field.text)}')
             self.target = want
             dt = 0.0
-            if not want:
+            if want:
+                self._content_image(now)
+            else:
                 self.pinned = False
         old = self.p
         self.p = min(1.0, self.p + dt / OPEN) if self.target else max(0.0, self.p - dt / CLOSE)
@@ -1104,8 +1532,20 @@ class Dot:
         answer = self._answer(now)
         if answer != self.bubble_key:
             self.bubble_key = answer
-            self.bubble = self._bubble(*answer) if answer else None
+            self.scroll_y = self.scroll_goal = 0.0
+            self.bubble_lines = []
+            self.bubble_h = 0
+            self.bubble = None
+            if answer:
+                inner = (self.we - 2 * self.bpad) * SS
+                self.bubble_lines = bubble_rows(answer[1], inner, self._measure)
+                if self.bubble_lines:
+                    self._bubble_layers()
+                    self.bubble = self._bubble()
             self.dirty = True
+        scrolling = self.bubble is not None and self._scroll_step(min(dt, 1 / 60))
+        if scrolling:
+            self.bubble = self._bubble()
         bgoal = 1.0 if self.bubble is not None and self.target and self.p >= 0.7 else 0.0
         bubbling = self.ba != bgoal
         if bubbling:
@@ -1121,42 +1561,130 @@ class Dot:
             self.dirty = True
         shaking = self.shake_t is not None and now - self.shake_t < 0.45
         spinning = status == 'working'
-        if self.visible and (moving or fading or bubbling or scaling or shaking or spinning or self.dirty):
+        if self.visible and (moving or fading or bubbling or scaling or shaking or spinning or scrolling or self.dirty):
             self._render(now, status)
             self.dirty = False
         if self.alpha <= 0 and self.visible:
             u.ShowWindow(self.hwnd, 0)
             self.visible = False
-        if moving or self.p != self.target or fading or bubbling or scaling or shaking or near > 0 or (spinning and self.p > 0):
+        if (moving or self.p != self.target or fading or bubbling or scaling or shaking or scrolling or near > 0
+                or (spinning and self.p > 0)):
             self.interval = 1 / 60
         elif spinning or self.p > 0:
             self.interval = 1 / 30
         else:
             self.interval = 0.07
+        if self.voice_state:
+            self.interval = min(self.interval, 1 / 30)
 
-    def _bubble(self, state, text, vault=False):
+    def _bubble_layers(self):
         from PIL import Image, ImageDraw
         s, ss = self.s, SS
         u = s * ss
-        inner = (self.we - 2 * self.bpad) * ss
-        lines = wrap(text, inner, self.font.getlength)
-        h = 2 * self.bpad + self.label_h + len(lines) * self.line_h
-        img = Image.new('RGBA', (self.we * ss, h * ss), (0, 0, 0, 0))
-        d = ImageDraw.Draw(img)
-        d.rounded_rectangle([0, 0, self.we * ss - 1, h * ss - 1], radius=18 * u, fill=(8, 8, 10, 238),
-                            outline=(255, 255, 255, 32), width=max(1, round(0.8 * u)))
-        x = self.bpad * ss
-        y = self.bpad * ss
-        col = COLORS[state] if state == 'error' else (255, 255, 255)
-        d.text((x, y + self.label_h * ss * 0.4), LABELS[state] + (VAULT_HINT if vault else ''), font=self.font_label,
-               fill=col + (255 if state == 'error' else 135,), anchor='lm')
-        y += self.label_h * ss
-        for line in lines:
-            d.text((x, y + self.line_h * ss / 2), line, font=self.font, fill=(255, 255, 255, 238), anchor='lm')
-            y += self.line_h * ss
-        return img.reduce(ss)
+        tops, y = [], 0
+        for row in self.bubble_lines:
+            tops.append(y)
+            y += round(row.h * self.line_h)
+        total = self.bubble_h = y
+        self.bubble_edges = set(tops) | {total}
+        view = min(total, MAX_LINES * self.line_h)
+        h = 2 * self.bpad + view
+        back = Image.new('RGBA', (self.we * ss, h * ss), (0, 0, 0, 0))
+        mine = self.bubble_lines[0].kind == 'user'
+        ImageDraw.Draw(back).rounded_rectangle(
+            [0, 0, self.we * ss - 1, h * ss - 1], radius=18 * u, fill=(8, 8, 10, 238) if mine else (0, 0, 0, 245),
+            outline=(255, 255, 255, 225) if mine else None, width=max(1, round(1.3 * u)) if mine else 0)
+        text = Image.new('RGBA', (self.we * ss, total * ss), (0, 0, 0, 0))
+        d = ImageDraw.Draw(text)
+        left, right = self.bpad * ss, (self.we - self.bpad) * ss
+        blocks = []
+        for n, row in enumerate(self.bubble_lines):
+            if row.block in ('code', 'quote') and blocks and blocks[-1][0] == row.block and blocks[-1][2] == n:
+                blocks[-1][2] = n + 1
+            elif row.block in ('code', 'quote'):
+                blocks.append([row.block, n, n + 1])
+        for block, first, end in blocks:
+            y0 = tops[first] * ss
+            y1 = (tops[end] if end < len(tops) else total) * ss
+            if block == 'code':
+                d.rounded_rectangle([left - 4 * u, y0, right, y1 - 1], radius=7 * u, fill=(255, 255, 255, 22))
+            else:
+                d.rounded_rectangle([left, y0 + 2 * u, left + 2.5 * u, y1 - 2 * u], radius=1.25 * u,
+                                    fill=(255, 255, 255, 80))
+        for row, top in zip(self.bubble_lines, tops):
+            cy = (top + row.h * self.line_h / 2) * ss
+            if row.block == 'rule':
+                d.line([left, cy, right, cy], fill=(255, 255, 255, 50), width=max(1, round(u)))
+                continue
+            for x, style, part in row.segs:
+                if row.kind == 'note':
+                    d.text((left + x, (top + self.line_h * 0.55) * ss), part, font=self.font_label,
+                           fill=(255, 255, 255, 135), anchor='lm')
+                    continue
+                font = self._md_font(style)
+                fill = (255, 255, 255, 238)
+                if row.kind == 'error':
+                    fill = COLORS['error'] + (255,)
+                elif 'l' in style:
+                    fill = (125, 175, 255, 255)
+                elif 's' in style or row.block == 'quote':
+                    fill = (255, 255, 255, 150)
+                elif row.block in ('code', 'table') or 'c' in style:
+                    fill = (232, 232, 238, 255)
+                elif 'h' in style:
+                    fill = (255, 255, 255, 255)
+                at = left + x
+                if 'c' in style:
+                    w = font.getlength(part) + 2 * self.code_pad
+                    d.rounded_rectangle([at, cy - 8.5 * u, at + w, cy + 8.5 * u], radius=4.5 * u,
+                                        fill=(255, 255, 255, 30))
+                    at += self.code_pad
+                d.text((at, cy), part, font=font, fill=fill, anchor='lm')
+                if 's' in style:
+                    d.line([at, cy, at + font.getlength(part), cy], fill=fill, width=max(1, round(u)))
+        self.bubble_back, self.bubble_text = back.reduce(ss), text.reduce(ss)
+        self.bubble_fade = None
+        if total > view:
+            fade = Image.new('L', (1, view), 255)
+            edge = max(1, round(SCROLL_FADE * s))
+            for i in range(edge):
+                v = round(255 * (i + 1) / (edge + 1))
+                fade.putpixel((0, i), v)
+                fade.putpixel((0, view - 1 - i), v)
+            self.bubble_fade = fade.resize((self.we, view))
 
-    def _light_layer(self, hw, hh, status, now, dim):
+    def _bubble(self):
+        from PIL import Image, ImageChops, ImageDraw
+        img = self.bubble_back.copy()
+        view = img.height - 2 * self.bpad
+        top = min(max(0, round(self.scroll_y)), self.bubble_text.height - view)
+        part = self.bubble_text.crop((0, top, self.we, top + view))
+        if self.bubble_fade is not None and not {top, top + view} <= self.bubble_edges:
+            r, g, b, a = part.split()
+            fade = self.bubble_fade
+            if top <= 0:
+                fade = fade.copy()
+                fade.paste(255, (0, 0, self.we, view // 2))
+            if top >= self.bubble_text.height - view:
+                fade = fade.copy()
+                fade.paste(255, (0, view // 2, self.we, view))
+            part = Image.merge('RGBA', (r, g, b, ImageChops.multiply(a, fade)))
+        img.alpha_composite(part, (0, self.bpad))
+        limit = self._scroll_limit()
+        if limit > 0:
+            ss, u = SS, self.s * SS
+            w = round(4 * self.s) * ss
+            track_h = view * ss
+            strip = Image.new('RGBA', (w, track_h), (0, 0, 0, 0))
+            d = ImageDraw.Draw(strip)
+            thumb_h = max(12 * u, track_h * view / self.bubble_text.height)
+            thumb_y = (track_h - thumb_h) * min(1.0, max(0.0, self.scroll_y / limit))
+            d.rounded_rectangle([w - 2.5 * u, 0, w, track_h], radius=1.25 * u, fill=(47, 47, 52, 255))
+            d.rounded_rectangle([w - 2.5 * u, thumb_y, w, thumb_y + thumb_h], radius=1.25 * u, fill=(151, 151, 160, 255))
+            img.alpha_composite(strip.reduce(ss), (round(self.we - self.bpad / 2) - w // ss, self.bpad))
+        return img
+
+    def _light_layer(self, hw, hh, status, now, dim, tint=None, mix=0.0):
         from PIL import Image, ImageDraw, ImageFilter
         u = self.s * SS
         pad = round(5 * u)
@@ -1168,22 +1696,25 @@ class Dot:
         rim = 1.6 * u
         ImageDraw.Draw(layer).rounded_rectangle([x0 - rim, y0 - rim, x1 + rim, y1 + rim], radius=hh + rim,
                                                 fill=(0, 0, 0, 170))
-        if status == 'working':
+        if status == 'working' and mix < 0.5:
             strip = Image.new('RGBA', (W, H), (0, 0, 0, 0))
             sd = ImageDraw.Draw(strip)
             span = x1 - x0
             pos = x0 + span * (-0.25 + 1.5 * ((now % 1.15) / 1.15))
             sigma = span * 0.22
+            top = tint or (255, 255, 258)
             for x in range(int(x0), int(x1) + 1):
-                c = int(58 + 197 * math.exp(-((x - pos) / sigma) ** 2))
-                sd.line([(x, y0), (x, y1)], fill=(c, c, min(255, c + 3), 255))
+                g = math.exp(-((x - pos) / sigma) ** 2)
+                sd.line([(x, y0), (x, y1)], fill=tuple(min(255, round(58 + (c - 58) * g)) for c in top) + (255,))
             mask = Image.new('L', (W, H), 0)
             ImageDraw.Draw(mask).rounded_rectangle([x0, y0, x1, y1], radius=hh, fill=255)
             strip.putalpha(mask)
             layer.alpha_composite(strip)
         else:
-            base = (240, 240, 244) if status == 'idle' else COLORS[status]
-            col = tuple(round(c + (118 - c) * dim) for c in base)
+            base = (tint or (240, 240, 244)) if status in ('idle', 'working') else COLORS[status]
+            if tint and mix > 0:
+                base = tuple(round(b + (c - b) * mix) for b, c in zip(base, tint))
+            col = tuple(round(c * (1 - 0.5 * dim)) for c in base)
             if dim < 1:
                 glow = Image.new('RGBA', (W, H), (0, 0, 0, 0))
                 ImageDraw.Draw(glow).rounded_rectangle([x0, y0, x1, y1], radius=hh,
@@ -1222,7 +1753,8 @@ class Dot:
                             outline=(255, 255, 255, round(32 + 76 * shut)), width=max(1, round(u * 0.8)))
         dim = max(0.0, min(1.0, (1 - self.scale) / (1 - REST_SCALE))) * shut if status == 'idle' else 0.0
         local = grow * (1 - k) + k
-        layer = self._light_layer(7 * u * local, (1.5 + 0.2 * k) * u * local, status, now, dim)
+        layer = self._light_layer(7 * u * local, (1.5 + 0.2 * k) * u * local, status, now, dim,
+                                  PROVIDER_COLORS.get(self.runner.provider), 0.0)
         img.alpha_composite(layer, (max(0, int(x0 + cw / 2 * (1 - k) + 22 * u * k - layer.width / 2)),
                                     max(0, int(y0 + ph / 2 - layer.height / 2))))
         d = ImageDraw.Draw(img)
@@ -1246,9 +1778,27 @@ class Dot:
             self.body_key, self.body_img = key, img.reduce(ss)
         return self.body_img, (max(0, bx), max(0, by))
 
+    def _spinner(self, tint, now, mix):
+        from PIL import Image, ImageDraw
+        u = self.s * SS
+        size = round(22 * self.s) * SS
+        layer = Image.new('RGBA', (size, size), (0, 0, 0, 0))
+        d = ImageDraw.Draw(layer)
+        r = 8.6 * u
+        c = size / 2
+        lw = max(1, round(1.6 * u))
+        alpha = round(255 * (mix - 0.5) * 2)
+        d.ellipse([c - r, c - r, c + r, c + r], outline=tint + (round(alpha * 0.22),), width=lw)
+        start = (now * 400) % 360
+        d.arc([c - r, c - r, c + r, c + r], start, start + 100, fill=tint + (alpha,), width=lw)
+        return layer.reduce(SS)
+
     def _content_image(self, now):
         from PIL import Image, ImageDraw
-        key = (self.field.text, self.field.caret, self.focused, self.blink, self._placeholder(now), self._chip())
+        live = (round(min(1.0, self.recorder.level * 12) * 8) if self.voice_state == 'listening'
+                else int(now * 12) if self.voice_state == 'transcribing' else 0)
+        key = (self.runner.provider, self.field.text, self.field.caret, self.focused, self.blink, self._placeholder(now), self._chip(),
+               self.voice_state, live, getattr(self.recorder, 'ready', True))
         if key != self.content_key:
             img = Image.new('RGBA', (self.we * SS, self.he * SS), (0, 0, 0, 0))
             self._content(img, ImageDraw.Draw(img), 0, 0, self.we * SS, self.he * SS, now, 1.0)
@@ -1277,9 +1827,23 @@ class Dot:
         img.alpha_composite(body, at)
         local = grow * (1 - k) + k
         dim = max(0.0, min(1.0, (1 - self.scale) / (1 - REST_SCALE))) * shut if status == 'idle' else 0.0
-        light = self._light_layer(7 * s * SS * local, (1.5 + 0.2 * k) * s * SS * local, status, now, dim).reduce(SS)
-        img.alpha_composite(light, (max(0, round(x0 + cw / 2 * (1 - k) + 22 * s * k - light.width / 2)),
-                                    max(0, round((y0 + y1) / 2 - light.height / 2))))
+        tint = PROVIDER_COLORS.get(self.runner.provider)
+        mix = max(0.0, min(1.0, (k - 0.15) / 0.6))
+        hw = (7 + (5.2 - 7) * mix) * s * SS * local
+        hh = (1.5 + (5.2 - 1.5) * mix) * s * SS * local
+        pop = 0.0
+        if self.switch_t:
+            st = now - self.switch_t
+            pop = math.sin(min(1.0, st / 0.28) * math.pi) * 0.35 if st < 0.28 else 0.0
+            if st >= 0.28:
+                self.switch_t = 0.0
+        hw, hh = hw * (1 + pop), hh * (1 + pop)
+        light = self._light_layer(hw, hh, status, now, dim, tint, mix).reduce(SS)
+        cx = x0 + cw / 2 * (1 - k) + 22 * s * k
+        cy = (y0 + y1) / 2
+        img.alpha_composite(light, (max(0, round(cx - light.width / 2)), max(0, round(cy - light.height / 2))))
+        if status == 'working' and mix >= 0.5:
+            img.alpha_composite(self._spinner(tint, now, mix), (max(0, round(cx - 11 * s)), max(0, round(cy - 11 * s))))
         reveal = max(0.0, min(1.0, (self.p - 0.45) / 0.4))
         if reveal > 0:
             part = self._content_image(now)
@@ -1300,17 +1864,15 @@ class Dot:
         return img
 
     def _render(self, now, status):
-        from PIL import Image, ImageChops
         if self.p <= 0 and self.ba <= 0:
             surf = self.small
             img = self._pill(surf.w, surf.h, now, status)
         else:
             surf = self.big if self.bubble is not None and self.ba > 0 else self.mid
             img = self._frame(surf, now, status)
-        r_, g_, b_, a_ = img.split()
-        r_, g_, b_ = (ImageChops.multiply(c, a_) for c in (r_, g_, b_))
-        data = Image.merge('RGBA', (b_, g_, r_, a_)).tobytes()
+        data = img.tobytes('raw', 'BGRa')
         ctypes.memmove(surf.bits, data, len(data))
+        self.surf = surf
         pos = wintypes.POINT(self.right + self.pad - surf.w, self.bottom + self.pad - surf.h)
         size = wintypes.SIZE(surf.w, surf.h)
         src = wintypes.POINT(0, 0)
@@ -1325,6 +1887,25 @@ class Dot:
         cy = y0 + h / 2
         left = x0 + 37.5 * u
         right = x1 - 14 * u
+        if VOICE:
+            mx, r = x1 - 26 * u, 12 * u
+            if self.voice_state == 'listening':
+                k = min(1.0, self.recorder.level * 12)
+                d.ellipse([mx - r, cy - r, mx + r, cy + r], fill=(255, 255, 255, round(40 * a)))
+                rr = r + (1.5 + 4.5 * k) * u
+                d.ellipse([mx - rr, cy - rr, mx + rr, cy + rr], outline=(255, 255, 255, round((60 + 150 * k) * a)),
+                          width=max(1, round(1.4 * u)))
+            elif self.voice_state == 'transcribing':
+                start = (now * 400) % 360
+                d.ellipse([mx - r, cy - r, mx + r, cy + r], outline=(255, 255, 255, round(40 * a)), width=max(1, round(1.4 * u)))
+                d.arc([mx - r, cy - r, mx + r, cy + r], start, start + 100, fill=(255, 255, 255, round(230 * a)),
+                      width=max(1, round(1.4 * u)))
+            tone = (255, 255, 255, round((240 if self.voice_state else 150) * a))
+            lw = max(1, round(1.5 * u))
+            d.rounded_rectangle([mx - 2.6 * u, cy - 6.5 * u, mx + 2.6 * u, cy + 1.5 * u], radius=2.6 * u, fill=tone)
+            d.arc([mx - 5.2 * u, cy - 4.5 * u, mx + 5.2 * u, cy + 4.6 * u], 0, 180, fill=tone, width=lw)
+            d.line([mx, cy + 4.6 * u, mx, cy + 7.2 * u], fill=tone, width=lw)
+        right = x1 - (44 if VOICE else 14) * u
         chip = self._chip()
         if chip:
             cw = self.font_chip.getlength(chip) + 13 * u
@@ -1382,6 +1963,7 @@ def run():
     dot = Dot()
     msg = wintypes.MSG()
     winmm = ctypes.WinDLL('winmm')
+    dwm = ctypes.WinDLL('dwmapi')
     fine = False
     try:
         while True:
@@ -1392,6 +1974,8 @@ def run():
                 u32.TranslateMessage(ctypes.byref(msg))
                 u32.DispatchMessageW(ctypes.byref(msg))
             dot.tick()
+            if dot.interval < 0.02 and dwm.DwmFlush() == 0:
+                continue
             want = dot.interval < 0.02
             if want != fine:
                 fine = want

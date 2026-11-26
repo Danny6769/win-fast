@@ -7,8 +7,10 @@ from ctypes import wintypes
 
 INTERACTIVE = frozenset('Button Edit CheckBox RadioButton ComboBox ListItem MenuItem TabItem Hyperlink TreeItem Slider SplitButton DataItem'.split())
 PATTERNS = ('Invoke', 'Value', 'Toggle', 'ExpandCollapse', 'SelectionItem')
+CONTAINERS = frozenset('Pane Group ToolBar MenuBar Menu Tree List Tab DataGrid Table StatusBar Header Window Document AppBar TitleBar Custom Calendar'.split())
 PROPS = {'runtime': 30000, 'rect': 30001, 'type': 30003, 'name': 30005, 'focus': 30008,
          'aid': 30011, 'offscreen': 30022, 'value': 30045, 'readonly': 30046, 'toggle': 30086,
+         'enabled': 30010, 'expand': 30070, 'selected': 30079, 'Scroll': 30034, 'RangeValue': 30033,
          'Invoke': 30031, 'Value': 30043, 'Toggle': 30041, 'ExpandCollapse': 30028, 'SelectionItem': 30036}
 SELECTOR_KEYS = frozenset({'name', 'type', 'aid', 'index', 'window'})
 
@@ -65,21 +67,36 @@ class Rec:
     focus: bool = False
     runtime: tuple = ()
     id: int = 0
+    enabled: bool = True
+    selected: bool = False
+    expand: int | None = None
+    readonly: bool = False
+    parent: object = None
+    interactive: bool = True
+    patterns: frozenset = frozenset()
 
     @property
     def center(self):
         l, t, r, b = self.rect
         return int((l + r) / 2), int((t + b) / 2)
 
-    def line(self):
+    def line(self, wide=False):
         x, y = self.center
-        s = f'{self.id}|{self.kind}|{clean(self.name, 60)}|{x},{y}'
-        if self.value:
-            s += '|v=' + clean(self.value, 40)
+        s = f'{self.id}|{self.kind}|{clean(self.name, 300 if wide else 60)}|{x},{y}'
+        if self.value and self.value != self.name:
+            s += '|v=' + clean(self.value, 300 if wide else 40)
         if self.toggle is not None:
             s += '|on' if self.toggle else '|off'
+        if self.expand in (1, 2):
+            s += '|open'
+        elif self.expand == 0:
+            s += '|closed'
+        if self.selected:
+            s += '|sel'
         if self.focus:
             s += '|focus'
+        if not self.enabled:
+            s += '|disabled'
         return s
 
 
@@ -206,6 +223,80 @@ def titled_windows():
     return [w for w in _top_windows() if w[1] and w[2] > 0 and not cloaked(w[0])]
 
 
+def on_screen(handle):
+    u32 = ctypes.windll.user32
+    rect = wintypes.RECT()
+    if not u32.GetWindowRect(wintypes.HWND(handle), ctypes.byref(rect)):
+        return False
+    u32.MonitorFromRect.argtypes = [ctypes.POINTER(wintypes.RECT), wintypes.DWORD]
+    u32.MonitorFromRect.restype = wintypes.HANDLE
+    return rect.right > rect.left and rect.bottom > rect.top and bool(u32.MonitorFromRect(ctypes.byref(rect), 0))
+
+
+def own_overlay(handle):
+    buf = ctypes.create_unicode_buffer(256)
+    ctypes.windll.user32.GetClassNameW(wintypes.HWND(handle), buf, len(buf))
+    return buf.value in {'winfast_dot', 'winfast_cursor', 'winfast_notice', 'winfast_island'}
+
+
+def focused_handle():
+    handle = auto().GetForegroundWindow()
+    if not own_overlay(handle):
+        return handle
+    wins = _top_windows()
+    start = next((i + 1 for i, w in enumerate(wins) if w[0] == handle), 0)
+    return next((w[0] for w in wins[start:] if not own_overlay(w[0]) and not cloaked(w[0]) and on_screen(w[0])), 0)
+
+
+def process_exe(pid):
+    k32 = ctypes.windll.kernel32
+    k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    k32.OpenProcess.restype = wintypes.HANDLE
+    k32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    handle = k32.OpenProcess(0x1000, False, pid)
+    if not handle:
+        return ''
+    try:
+        buf = ctypes.create_unicode_buffer(32768)
+        size = wintypes.DWORD(len(buf))
+        if k32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+            return buf.value.rsplit('\\', 1)[-1]
+        return ''
+    finally:
+        k32.CloseHandle(handle)
+
+
+def windows(filter=''):
+    needle = filter.casefold()
+    focused = focused_handle()
+    processes = {}
+    lines = []
+    for handle, title, area, _, _ in _top_windows():
+        if area <= 0 or cloaked(handle):
+            continue
+        pid = window_pid(handle)
+        if pid not in processes:
+            processes[pid] = process_exe(pid)
+        exe = processes[pid]
+        if needle not in title.casefold() and needle not in exe.casefold():
+            continue
+        line = f'{handle}|{pid}|{clean(exe)}|{clean(title)}|{"on" if on_screen(handle) else "off"}-screen'
+        lines.append(line + ('|focused' if handle == focused else ''))
+    return '\n'.join(lines)
+
+
+def process_window(pid):
+    wins = [w for w in _top_windows() if w[2] > 0 and window_pid(w[0]) == pid and not cloaked(w[0])]
+    if not wins:
+        raise UIError(f'no visible window for pid:{pid}')
+    shown = [w for w in wins if on_screen(w[0])]
+    if shown:
+        return max(shown, key=lambda w: w[2])[0]
+    iconic = [w for w in wins if ctypes.windll.user32.IsIconic(w[0])]
+    return (iconic or wins)[0][0]
+
+
 def sibling_windows(root):
     own = root.NativeWindowHandle
     pid = window_pid(own)
@@ -222,14 +313,15 @@ def sibling_windows(root):
 def pick_window(needle):
     a = auto()
     fg = a.GetForegroundWindow()
-    fast = titled_windows()
+    fast = [w for w in titled_windows() if needle.casefold() in w[1].casefold()]
+    fast = [w for w in fast if on_screen(w[0])] or fast
     i = choose([w[1] for w in fast], needle, next((n for n, w in enumerate(fast) if w[0] == fg), None))
     if i is not None:
         try:
             return a.ControlFromHandle(fast[i][0])
         except Exception:
             pass
-    if fg:
+    if fg and not cloaked(fg) and on_screen(fg):
         try:
             fgc = a.ControlFromHandle(fg)
             if needle.casefold() in fgc.Name.casefold():
@@ -237,6 +329,9 @@ def pick_window(needle):
         except Exception:
             pass
     wins = [c for c in a.GetRootControl().GetChildren() if c.NativeWindowHandle]
+    preferred = [c for c in wins if needle.casefold() in c.Name.casefold()
+                 and not cloaked(c.NativeWindowHandle) and on_screen(c.NativeWindowHandle)]
+    wins = preferred or wins
     fg = a.GetForegroundWindow()
     fgi = next((i for i, c in enumerate(wins) if c.NativeWindowHandle == fg), None)
     i = choose([c.Name for c in wins], needle, fgi)
@@ -251,7 +346,7 @@ def pick_window(needle):
         j = choose([d.Name for d in dialogs], needle)
         if j is not None:
             return dialogs[j]
-    raise UIError(f'window "{clean(needle, 60)}" not found; use a title substring, handle or "focused"')
+    raise UIError(f'window "{clean(needle, 60)}" not found; use a title substring, handle, "pid:N" or "focused"')
 
 
 def resolve_window(window='focused'):
@@ -260,9 +355,17 @@ def resolve_window(window='focused'):
     if w == '$new':
         return resolve_new()
     if w.lower() == 'focused':
-        handle = a.GetForegroundWindow()
+        handle = focused_handle()
+    elif w.lower().startswith('pid:'):
+        pid = w[4:]
+        if not pid.isascii() or not pid.isdecimal() or not 0 < int(pid) <= 0xFFFFFFFF:
+            raise UIError('window process must be "pid:N" with a positive decimal process id')
+        handle = process_window(int(pid))
     elif w.isdecimal() or w.lower().startswith('0x'):
-        handle = int(w, 16 if w.lower().startswith('0x') else 10)
+        try:
+            handle = int(w, 16 if w.lower().startswith('0x') else 10)
+        except ValueError:
+            raise UIError('window handle must be decimal or hexadecimal')
     else:
         return pick_window(w)
     if not handle or not ctypes.windll.user32.IsWindow(handle):
@@ -286,80 +389,166 @@ def _cache():
     return cache
 
 
-def _elements(root, deep=False, limit=6000, budget=None):
+def _elements(root, deep=False, limit=6000, budget=None, hidden=False):
     client = _client()
     cache = _cache()
     true = client.CreateTrueCondition()
     names = auto().ControlTypeNames
     try:
-        yield root.Element.BuildUpdatedCache(cache)
+        yield root.Element.BuildUpdatedCache(cache), None
     except Exception:
-        pass
-    level, n = [root.Element], 0
+        yield root.Element, None
+    level, n = [(root.Element, 0)], 0
     stop_at = time.monotonic() + budget if budget else None
     while level and n < limit:
         if stop_at and time.monotonic() > stop_at:
             break
         nxt = []
-        for el in level:
+        for el, seq in level:
             try:
                 arr = el.FindAllBuildCache(2, true, cache)
             except Exception:
                 continue
             for i in range(arr.Length):
+                if n >= limit:
+                    break
                 ch = arr.GetElement(i)
                 n += 1
-                yield ch
+                yield ch, seq
                 try:
                     kind = names.get(int(ch.GetCachedPropertyValue(PROPS['type'])), '').removesuffix('Control')
-                    hidden = bool(ch.GetCachedPropertyValue(PROPS['offscreen']))
+                    offscreen = bool(ch.GetCachedPropertyValue(PROPS['offscreen']))
                 except Exception:
                     continue
-                if not hidden and (deep or kind not in SKIP_INTO):
-                    nxt.append(ch)
+                if (hidden or not offscreen) and (deep or kind not in SKIP_INTO):
+                    nxt.append((ch, n))
         level = nxt
 
-def scan(root, interactive_only=True, deep=False, budget=None):
+def is_interactive(kind, pats, readonly):
+    return (kind == 'Document' and not readonly or kind in INTERACTIVE
+            or any(p in pats for p in ('Invoke', 'Toggle', 'ExpandCollapse', 'SelectionItem'))
+            or 'Value' in pats and not readonly and kind != 'TitleBar')
+
+
+def noise(rec, top=None):
+    return (rec.parent is not None and rec.parent is not top
+            and (rec.parent.kind == 'ScrollBar' or rec.kind in ('Edit', 'Text', 'Image')
+                 and rec.parent.kind in ('ListItem', 'DataItem') and not rec.focus))
+
+
+def outline_lines(recs, min_count=3, limit=40, top=None):
+    counts, descendants = {}, {}
+    for r in recs:
+        p = r.parent
+        while p is not None:
+            key = id(p)
+            if r.interactive and not noise(r):
+                counts[key] = counts.get(key, 0) + 1
+            if r.kind in CONTAINERS:
+                descendants.setdefault(key, []).append(r)
+            p = p.parent
+    shown = {}
+    lines = []
+    for r in recs:
+        key = id(r)
+        count = counts.get(key, 0)
+        if r.kind not in CONTAINERS or count < min_count or r is top:
+            continue
+        if any(counts.get(id(d), 0) >= 0.9 * count and (not r.name or d.name) for d in descendants.get(key, ())):
+            continue
+        depth, p, twin = 0, r.parent, False
+        while p is not None:
+            if id(p) in shown:
+                depth += 1
+                twin = twin or not r.name and count >= 0.9 * shown[id(p)]
+            p = p.parent
+        if twin:
+            continue
+        if len(lines) >= limit:
+            break
+        lines.append(f'{" " * depth}{r.id}|{r.kind}|{clean(r.name, 60)}|n={count}')
+        shown[key] = count
+    return lines
+
+
+def scan(root, interactive_only=True, deep=False, budget=None, hidden=False, window=None):
     a = auto()
-    handle = root.NativeWindowHandle
-    title = root.Name
-    out = []
-    for el in _elements(root, deep, budget=budget):
+    handle, title = window if window is not None else (root.NativeWindowHandle, root.Name)
+    out, parents, twins = [], {}, {}
+    for seq, (el, parent_seq) in enumerate(_elements(root, deep, budget=budget, hidden=hidden)):
+        parents[seq] = parents.get(parent_seq)
         try:
             get = el.GetCachedPropertyValue
-            if get(PROPS['offscreen']):
+            if not hidden and get(PROPS['offscreen']):
                 continue
             r = tuple(get(PROPS['rect']))
-            if len(r) != 4 or r[2] <= 0 or r[3] <= 0:
+            if len(r) != 4 or not hidden and (r[2] <= 0 or r[3] <= 0):
                 continue
             kind = a.ControlTypeNames.get(int(get(PROPS['type'])), 'Custom').removesuffix('Control')
-            pats = {p: bool(get(PROPS[p])) for p in PATTERNS}
-            if interactive_only and kind not in INTERACTIVE and not any(pats.values()):
-                if kind != 'Document' or bool(get(PROPS['readonly'])):
-                    continue
+            pats = frozenset(p for p in (*PATTERNS, 'Scroll', 'RangeValue') if get(PROPS[p]))
+            readonly = bool(get(PROPS['readonly']))
             rec = Rec(kind=kind, name=str(get(PROPS['name']) or ''),
                       rect=(r[0], r[1], r[0] + r[2], r[1] + r[3]),
                       aid=str(get(PROPS['aid']) or ''),
-                      value=str(get(PROPS['value']) or '') if pats['Value'] else '',
-                      toggle=int(get(PROPS['toggle'])) if pats['Toggle'] else None,
+                      value=str(get(PROPS['value']) or '') if 'Value' in pats else '',
+                      toggle=int(get(PROPS['toggle'])) if 'Toggle' in pats else None,
                       focus=bool(get(PROPS['focus'])),
-                      runtime=tuple(get(PROPS['runtime']) or ()))
-            if registry.add(rec, handle, title, el):
-                out.append(rec)
+                      runtime=tuple(get(PROPS['runtime']) or ()),
+                      enabled=bool(get(PROPS['enabled'])), selected=bool(get(PROPS['selected'])),
+                      expand=int(get(PROPS['expand'])) if 'ExpandCollapse' in pats else None,
+                      readonly=readonly, parent=parents[seq], interactive=is_interactive(kind, pats, readonly), patterns=pats)
+            if not rec.runtime:
+                above = rec.parent.runtime if rec.parent is not None else ()
+                twin = (above, kind, rec.name)
+                twins[twin] = twins.get(twin, 0) + 1
+                rec.runtime = ('path', above, kind, rec.name, twins[twin])
+            registry.add(rec, handle, title, el)
+            parents[seq] = rec
+            out.append(rec)
         except Exception:
             continue
-    return root, out
+    top = parents.get(0)
+    return root, [r for r in out if r.interactive and not noise(r, top)] if interactive_only else out
 
 
-def ui_tree(window='focused', interactive_only=True, max_items=150):
+def ui_tree(window='focused', interactive_only=True, max_items=150, root=None, name='', type='', outline=False):
     if isinstance(max_items, bool) or not isinstance(max_items, int) or max_items < 1:
         raise UIError('max_items must be a positive integer')
-    root, recs = scan(resolve_window(window), interactive_only)
-    rc = root.BoundingRectangle
-    lines = [f'win {root.NativeWindowHandle} "{clean(root.Name, 80)}" {rc.width()}x{rc.height()}']
-    lines += [r.line() for r in recs[:max_items]]
+    kind = type.casefold().removesuffix('control')
+    if root is not None:
+        control, r = control_for(root)
+        e = registry.get(r.id)
+        handle, title = e.window, e.title
+        _, recs = scan(control, False, deep=kind in DEEP_TYPES, window=(handle, title))
+        header = f'win {handle} "{clean(title, 80)}" root {r.id}|{r.kind}|{clean(r.name, 60)}'
+    else:
+        control, recs = scan(resolve_window(window), False, deep=kind in DEEP_TYPES)
+        handle = control.NativeWindowHandle
+        rc = control.BoundingRectangle
+        header = f'win {handle} "{clean(control.Name, 80)}" {rc.width()}x{rc.height()}'
+    full = recs
+    if name or type:
+        recs = [r for r in recs if (not kind or r.kind.casefold() == kind) and name.casefold() in r.name.casefold()]
+        header += f' {len(recs)} matches'
+    try:
+        runtime = r.runtime if root is not None else tuple(control.GetRuntimeId())
+    except Exception:
+        runtime = ()
+    top = next((item for item in full if runtime and item.runtime == runtime), None)
+    if not (name or type) and interactive_only and not outline:
+        recs = [r for r in recs if r.interactive and not noise(r, top)]
+    lines = [header]
+    if ctypes.windll.user32.IsIconic(handle):
+        lines.append('hint: window is minimized; positions are not valid and elements may be missing until focus_window')
+    if outline:
+        lines += outline_lines(recs, top=top)
+        return '\n'.join(lines)
+    lines += [r.line(bool(name or type)) for r in recs[:max_items]]
     if len(recs) > max_items:
         lines.append(f'... +{len(recs) - max_items} more')
+        if not name and not type:
+            lines.append('regions (list one with ui_tree(root=id)):')
+            lines += outline_lines(full, limit=12, top=top)
     return '\n'.join(lines)
 
 
@@ -389,23 +578,23 @@ def match(recs, sel):
     return pool[idx] if idx < len(pool) else None
 
 
-def _find_once(root, sel, memo=None):
-    deep = sel.get('type', '').casefold().removesuffix('control') in DEEP_TYPES
-    key = (root.NativeWindowHandle, deep)
+def _find_once(root, sel, memo=None, hidden=False):
+    deep = hidden or sel.get('type', '').casefold().removesuffix('control') in DEEP_TYPES
+    key = (root.NativeWindowHandle, deep, hidden)
     if memo is not None and key in memo:
         recs = memo[key]
     else:
-        _, recs = scan(root, False, deep)
+        _, recs = scan(root, False, deep, hidden=hidden)
         if memo is not None:
             memo[key] = recs
     hit = match(recs, sel)
     if hit or deep:
         return hit
-    dkey = (root.NativeWindowHandle, 'deep-fallback')
+    dkey = (root.NativeWindowHandle, 'deep-fallback', hidden)
     if memo is not None and dkey in memo:
         drecs = memo[dkey]
     else:
-        _, drecs = scan(root, False, True, budget=1.5)
+        _, drecs = scan(root, False, True, budget=1.5, hidden=hidden)
         if memo is not None:
             memo[dkey] = drecs
     return match(drecs, sel)
@@ -423,7 +612,7 @@ def as_alternatives(t):
     return None
 
 
-def find_any(sels, timeout=2.0):
+def find_any(sels, timeout=2.0, hidden=False):
     for sel in sels:
         validate_selector(sel)
     deadline = time.monotonic() + timeout
@@ -436,10 +625,10 @@ def find_any(sels, timeout=2.0):
             try:
                 root = resolve_window(sel.get('window', 'focused'))
                 first_root = first_root or root
-                hit = _find_once(root, sel, memo)
+                hit = _find_once(root, sel, memo, hidden)
                 if not hit and sel.get('window', 'focused') == 'focused':
                     for other in sibling_windows(root):
-                        hit = _find_once(other, sel, memo)
+                        hit = _find_once(other, sel, memo, hidden)
                         if hit:
                             break
                 if hit:
@@ -472,11 +661,11 @@ def describe(sel):
     return '{' + ' '.join(f'{k}={clean(v, 40)!r}' for k, v in sel.items()) + '}'
 
 
-def control_for(target):
+def control_for(target, hidden=False):
     a = auto()
     alts = as_alternatives(target)
     if alts:
-        rec = find_any(alts)
+        rec = find_any(alts, hidden=hidden)
         return a.Control.CreateControlFromElement(registry.get(rec.id).control), rec
     e = registry.get(target)
     try:
@@ -485,7 +674,7 @@ def control_for(target):
             return c, e.rec
     except Exception:
         pass
-    _, recs = scan(resolve_window(str(e.window)), False)
+    _, recs = scan(resolve_window(str(e.window)), False, deep=hidden, hidden=hidden)
     for r in recs:
         if r.id == target:
             return a.Control.CreateControlFromElement(registry.get(target).control), r
@@ -588,8 +777,9 @@ def screenshot(window='focused', max_width=1280):
     return buf.getvalue(), f'screenshot of "{clean(root.Name, 60)}" at ({rc.left},{rc.top}), image px x {scale:.2f} + offset = screen px'
 
 def focus_window(title):
+    """Restore and focus a title substring, decimal/hex handle or "pid:N"."""
     if not isinstance(title, str) or not title.strip():
-        raise UIError('title must be a non-empty window title substring')
+        raise UIError('title must be a non-empty title substring, handle or "pid:N"')
     root = resolve_window(title)
     h = root.NativeWindowHandle
     u32 = ctypes.windll.user32

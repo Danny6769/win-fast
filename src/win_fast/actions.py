@@ -12,7 +12,17 @@ KEYS = {'ctrl': 0x11, 'control': 0x11, 'alt': 0x12, 'shift': 0x10, 'win': 0x5B,
         'left': 0x25, 'up': 0x26, 'right': 0x27, 'down': 0x28, 'space': 0x20,
         'backspace': 0x08, 'delete': 0x2E, 'del': 0x2E, 'insert': 0x2D,
         'home': 0x24, 'end': 0x23, 'pageup': 0x21, 'pagedown': 0x22, 'apps': 0x5D,
-        **{f'f{i}': 0x6F + i for i in range(1, 13)}}
+        'menu': 0x5D, 'pgup': 0x21, 'pgdn': 0x22,
+        'plus': 0x6B, 'add': 0x6B, 'numplus': 0x6B,
+        'minus': 0x6D, 'subtract': 0x6D, 'numminus': 0x6D,
+        'multiply': 0x6A, 'divide': 0x6F, 'decimal': 0x6E,
+        'printscreen': 0x2C, 'prtsc': 0x2C, 'pause': 0x13, 'capslock': 0x14,
+        'numlock': 0x90, 'scrolllock': 0x91, 'volumeup': 0xAF, 'volumedown': 0xAE,
+        'volumemute': 0xAD, 'playpause': 0xB3, 'nexttrack': 0xB0, 'prevtrack': 0xB1,
+        'browserback': 0xA6, 'browserforward': 0xA7,
+        **{f'num{i}': 0x60 + i for i in range(10)},
+        **{f'f{i}': 0x6F + i for i in range(1, 25)}}
+ZOOM = {'zoomin': (0x11, 0x6B), 'zoomout': (0x11, 0x6D), 'zoomreset': (0x11, 0x30)}
 PROGRESS = None
 SMART_SLEEP = os.environ.get('WIN_FAST_SMART_SLEEP', '1') != '0'
 QUIET = 0.9
@@ -20,19 +30,37 @@ MODIFIERS = frozenset({0x11, 0x12, 0x10, 0x5B})
 CLICKS = frozenset({'click', 'dclick', 'rclick'})
 PATH_BURST = 3
 PATH_MAX = 6000
-OPS = frozenset(CLICKS | {'drag', 'path', 'type', 'key', 'invoke', 'expand', 'wait_for', 'sleep', 'focus', 'run'})
+OPS = frozenset(CLICKS | {'drag', 'path', 'type', 'set', 'scroll', 'key', 'invoke', 'expand', 'wait_for', 'sleep', 'focus', 'run'})
 
 
 def parse_key(combo):
     if not isinstance(combo, str) or not combo.strip():
         raise UIError('key must be a combo such as ctrl+s')
+    combo = combo.strip()
+    tokens = combo.split('+')
+    if combo == '+' or combo.endswith('++'):
+        tokens = combo[:-1].split('+')
+        tokens[-1] = '+'
     keys = []
-    for tok in (t.strip().lower() for t in combo.split('+')):
-        k = KEYS.get(tok)
+    for tok in (t.strip() for t in tokens):
+        mods = ()
+        k = KEYS.get(tok.lower())
+        if tok.lower() in ZOOM:
+            *mods, k = ZOOM[tok.lower()]
         if k is None and len(tok) == 1 and tok.isascii() and (tok.isalnum() or tok in ',.-'):
             k = ord(tok.upper()) if tok.isalnum() else {',': 0xBC, '.': 0xBE, '-': 0xBD}[tok]
+        if k is None and len(tok) == 1 and tok.isprintable():
+            scan = ctypes.windll.user32.VkKeyScanW
+            scan.argtypes = [wintypes.WCHAR]
+            scan.restype = ctypes.c_short
+            value = scan(tok)
+            if value != -1 and value & 0xFFFF != 0xFFFF:
+                k = value & 0xFF
+                mods = [vk for bit, vk in ((1, 0x10), (2, 0x11), (4, 0x12)) if (value >> 8) & bit]
         if k is None:
-            raise UIError(f'unknown key "{uia.clean(tok, 30)}"')
+            names = ','.join(sorted(KEYS.keys() | ZOOM.keys()))
+            raise UIError(f'unknown key "{uia.clean(tok, 30)}"; valid names: {names}; any single printable character works')
+        keys.extend(m for m in mods if m not in keys)
         keys.append(k)
     if len(set(keys)) != len(keys) or any(k not in MODIFIERS for k in keys[:-1]):
         raise UIError('use modifiers followed by one key, e.g. ctrl+shift+s')
@@ -66,6 +94,7 @@ def validate_step(step, allow_id=True):
         raise UIError('step needs exactly one of ' + ', '.join(sorted(OPS)))
     op = next(iter(ops))
     allowed = {op, 'optional'} | ({'into', 'clear'} if op == 'type' else {'args'} if op == 'run'
+                                  else {'into'} if op == 'set' else {'by', 'amount'} if op == 'scroll'
                                   else {'stay'} if op in CLICKS else {'to', 'stay'} if op == 'drag'
                                   else {'step', 'smooth', 'closed', 'stay'} if op == 'path' else set())
     extra = set(step) - allowed
@@ -93,6 +122,20 @@ def validate_step(step, allow_id=True):
             raise UIError('stay must be true/false')
     elif op in ('invoke', 'expand'):
         check_target(v, False, allow_id)
+    elif op == 'set':
+        if not isinstance(v, (str, bool, int, float)):
+            raise UIError('set needs text, true/false or a number')
+        if 'into' not in step:
+            raise UIError('set needs "into"')
+        check_target(step['into'], False, allow_id)
+    elif op == 'scroll':
+        by = step.get('by', 'down')
+        if by not in ('up', 'down', 'left', 'right', 'top', 'bottom', 'view'):
+            raise UIError('scroll by must be up, down, left, right, top, bottom or view')
+        check_target(v, by != 'view', allow_id)
+        amount = step.get('amount', 1)
+        if isinstance(amount, bool) or not isinstance(amount, (int, float)) or not 1 <= amount <= 20:
+            raise UIError('scroll amount must be 1..20 pages')
     elif op == 'type':
         if not isinstance(v, str) or not isinstance(step.get('clear', False), bool):
             raise UIError('type needs text; clear must be true/false')
@@ -404,6 +447,245 @@ def expand(target):
     return 'ExpandCollapse.Expand'
 
 
+def _pattern(control, name):
+    try:
+        return control.GetPattern(getattr(uia.auto().PatternId, name + 'Pattern'))
+    except Exception:
+        return None
+
+
+def keep_foreground(fn):
+    u32 = ctypes.windll.user32
+    before = u32.GetForegroundWindow()
+    res = fn()
+    if not before or u32.GetForegroundWindow() == before:
+        return res
+    for attempt in range(6):
+        if attempt < 3:
+            u32.SetForegroundWindow(wintypes.HWND(before))
+        else:
+            hand_back(before)
+        time.sleep(0.02)
+        if u32.GetForegroundWindow() == before:
+            return res + ' (focus returned)'
+    return res + ' (took focus)'
+
+
+def hand_back(handle):
+    u32 = ctypes.windll.user32
+    k32 = ctypes.windll.kernel32
+    u32.IsHungAppWindow.argtypes = [wintypes.HWND]
+    u32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    now = u32.GetForegroundWindow()
+    if not now or u32.IsHungAppWindow(now) or u32.IsHungAppWindow(handle):
+        return
+    mine = k32.GetCurrentThreadId()
+    other = u32.GetWindowThreadProcessId(now, None)
+    if not other or other == mine or not u32.AttachThreadInput(mine, other, True):
+        return
+    try:
+        u32.SetForegroundWindow(wintypes.HWND(handle))
+    finally:
+        u32.AttachThreadInput(mine, other, False)
+
+
+def window_text(control, value):
+    try:
+        handle = control.NativeWindowHandle
+        if not handle or 'edit' not in control.ClassName.casefold():
+            return False
+        u32 = ctypes.windll.user32
+        u32.SendMessageTimeoutW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPCWSTR,
+                                            wintypes.UINT, wintypes.UINT, ctypes.POINTER(ctypes.c_size_t)]
+        done = ctypes.c_size_t()
+        if not u32.SendMessageTimeoutW(handle, 0x000C, 0, value, 0x0002, 2000, ctypes.byref(done)):
+            return False
+        return window_title_of(handle) == value
+    except Exception:
+        return False
+
+
+def window_title_of(handle):
+    u32 = ctypes.windll.user32
+    u32.SendMessageTimeoutW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPCWSTR,
+                                        wintypes.UINT, wintypes.UINT, ctypes.POINTER(ctypes.c_size_t)]
+    buf = ctypes.create_unicode_buffer(32768)
+    done = ctypes.c_size_t()
+    u32.SendMessageTimeoutW(handle, 0x000D, len(buf), buf, 0x0002, 2000, ctypes.byref(done))
+    return buf.value
+
+
+def set_value(target, value):
+    return keep_foreground(lambda: _set_value(target, value))
+
+
+def _set_value(target, value):
+    c, rec = uia.control_for(target)
+    ghost(c, pulse=False)
+    if isinstance(value, bool):
+        p = _pattern(c, 'Toggle')
+        if p:
+            state = 1 if value else 0
+            for _ in range(3):
+                if p.ToggleState == state:
+                    break
+                p.Toggle(0)
+            if p.ToggleState != state:
+                raise UIError('element cannot reach the requested on/off state')
+            return 'Toggle on' if value else 'Toggle off'
+        p = _pattern(c, 'SelectionItem')
+        if p:
+            method = 'Select' if value else 'RemoveFromSelection'
+            getattr(p, method)(0)
+            return 'SelectionItem.' + method
+        p = _pattern(c, 'ExpandCollapse')
+        if p:
+            method = 'Expand' if value else 'Collapse'
+            getattr(p, method)(0)
+            return 'ExpandCollapse.' + method
+        raise UIError('element has no on/off state; use click or invoke')
+    if isinstance(value, (int, float)):
+        p = _pattern(c, 'RangeValue')
+        if p:
+            p.SetValue(float(value), 0)
+            return 'RangeValue.SetValue'
+        value = str(value)
+    p = _pattern(c, 'Value')
+    if p and not p.IsReadOnly:
+        if window_text(c, value):
+            return f'WM_SETTEXT {len(value)} chars'
+        p.SetValue(value, 0)
+        return f'Value.SetValue {len(value)} chars'
+    p = _pattern(c, 'ExpandCollapse')
+    if not p:
+        raise UIError('element has no settable value; use type with into')
+    p.Expand(0)
+    try:
+        level, options, seen = [c], [], 0
+        for _ in range(3):
+            nxt = []
+            for parent in level:
+                try:
+                    children = parent.GetChildren()
+                except Exception:
+                    continue
+                for ch in children:
+                    if seen >= 400:
+                        break
+                    seen += 1
+                    nxt.append(ch)
+                    try:
+                        if ch.ControlTypeName in ('ListItemControl', 'TreeItemControl', 'MenuItemControl'):
+                            options.append((ch, ch.Name))
+                    except Exception:
+                        pass
+                if seen >= 400:
+                    break
+            level = nxt
+            if seen >= 400:
+                break
+        exact = [(ch, name) for ch, name in options if name.casefold() == value.casefold()]
+        hits = exact or [(ch, name) for ch, name in options if value.casefold() in name.casefold()]
+        if not hits:
+            raise UIError(f'no option {value!r} in this element')
+        ch, name = hits[0]
+        select = _pattern(ch, 'SelectionItem')
+        if select:
+            select.Select(0)
+        else:
+            invoke = _pattern(ch, 'Invoke')
+            if not invoke:
+                raise UIError(f'no option {value!r} in this element')
+            invoke.Invoke(0)
+        return f'select {uia.clean(name, 40)}'
+    finally:
+        try:
+            p.Collapse(0)
+        except Exception:
+            pass
+
+
+def seek(control):
+    box, p = control, None
+    for _ in range(10):
+        try:
+            box = box.GetParentControl()
+        except Exception:
+            box = None
+        if not box:
+            break
+        p = _pattern(box, 'Scroll')
+        if p and p.VerticallyScrollable:
+            break
+        p = None
+    if not p:
+        raise UIError('element cannot scroll into view')
+    try:
+        page = float(p.VerticalViewSize)
+    except Exception:
+        page = 10.0
+    stride = min(50.0, max(0.5, page * 0.8))
+    pos = 0.0
+    while True:
+        p.SetScrollPercent(-1, min(pos, 100.0), 0)
+        if not control.IsOffscreen:
+            return f'Scroll to {min(pos, 100.0):.0f}% (in view)'
+        if pos >= 100.0:
+            raise UIError('element did not come into view')
+        pos += stride
+
+
+def scroll(target, by='down', amount=1):
+    return keep_foreground(lambda: _scroll(target, by, amount))
+
+
+def _scroll(target, by='down', amount=1):
+    if by == 'view':
+        if uia.is_point(target):
+            raise UIError('scroll view needs an element, not [x,y]')
+        c, _ = uia.control_for(target, hidden=True)
+        p = _pattern(c, 'ScrollItem')
+        if p:
+            p.ScrollIntoView(0)
+            return 'ScrollItem.ScrollIntoView'
+        return seek(c)
+    if not uia.is_point(target):
+        c, _ = uia.control_for(target)
+        vertical = by in ('up', 'down', 'top', 'bottom')
+        for _ in range(10):
+            p = _pattern(c, 'Scroll')
+            if p and (p.VerticallyScrollable if vertical else p.HorizontallyScrollable):
+                if by in ('top', 'bottom'):
+                    p.SetScrollPercent(-1, 0 if by == 'top' else 100, 0)
+                else:
+                    direction = 0 if by in ('up', 'left') else 3
+                    h, v = (2, direction) if vertical else (direction, 2)
+                    for _ in range(max(1, math.ceil(amount))):
+                        p.Scroll(h, v, 0)
+                percent = p.VerticalScrollPercent if vertical else p.HorizontalScrollPercent
+                return f'Scroll.{by} now {percent:.0f}%'
+            try:
+                c = c.GetParentControl()
+            except Exception:
+                break
+            if not c:
+                break
+    home = pointer()
+    pos = uia.point_for(target)
+    delta = 120 * 60 if by in ('top', 'bottom') else round(120 * 3 * amount)
+    if by in ('down', 'left', 'bottom'):
+        delta = -delta
+    i = INPUT(type=0)
+    i.u.mi = MOUSEINPUT(0, 0, delta, 0x1000 if by in ('left', 'right') else 0x0800, 0, 0)
+    try:
+        set_pointer(pos)
+        _send([i])
+        time.sleep(0.03)
+    finally:
+        set_pointer(home)
+    return 'wheel'
+
+
 def window_signature():
     try:
         from PIL import ImageGrab
@@ -469,6 +751,10 @@ def launch(target, args=''):
 
 def run_step(step, op):
     v = step[op]
+    if op == 'set':
+        return 'set ' + set_value(step['into'], v)
+    if op == 'scroll':
+        return 'scroll ' + scroll(v, step.get('by', 'down'), step.get('amount', 1))
     if op in ('type', 'key'):
         from . import guard
         guard.check(None)
@@ -521,7 +807,7 @@ def run_step(step, op):
 def to_selectors(step, op):
     s = dict(step)
     warn = None
-    for key in ((op, 'into') if op == 'type' else (op, 'to') if op == 'drag' else (op,)):
+    for key in (('into',) if op == 'set' else (op, 'into') if op == 'type' else (op, 'to') if op == 'drag' else (op,)):
         t = s.get(key)
         if isinstance(t, int) and not isinstance(t, bool):
             s[key] = uia.registry.selector(t)
@@ -553,7 +839,7 @@ def run_steps(steps, window='focused', record=False, allow_id=True, start_no=1):
             op = validate_step(step, allow_id)
             if PROGRESS:
                 try:
-                    PROGRESS(n, start_no + len(steps) - 1, op)
+                    PROGRESS(n, start_no + len(steps) - 1, op, step)
                 except Exception:
                     pass
             conv, warn = to_selectors(step, op) if record else (None, None)
@@ -574,7 +860,7 @@ def run_steps(steps, window='focused', record=False, allow_id=True, start_no=1):
                 if record and conv is not None:
                     recorded.append(conv)
                 continue
-            lines.append(f'step {n} failed: {uia.clean(msg, 200)}')
+            lines.append(f'step {n} failed: {uia.clean(msg, None if msg.startswith("unknown key ") else 200)}')
             ok = False
             fail = step
             fail_pos = n - start_no
