@@ -236,7 +236,7 @@ def on_screen(handle):
 def own_overlay(handle):
     buf = ctypes.create_unicode_buffer(256)
     ctypes.windll.user32.GetClassNameW(wintypes.HWND(handle), buf, len(buf))
-    return buf.value in {'winfast_dot', 'winfast_cursor', 'winfast_notice', 'winfast_island'}
+    return buf.value in {'winfast_dot', 'winfast_cursor', 'winfast_notice', 'winfast_island', 'winfast_steps'}
 
 
 def focused_handle():

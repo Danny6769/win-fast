@@ -1,4 +1,5 @@
 import ctypes
+import json
 import math
 import os
 import queue
@@ -7,6 +8,7 @@ import time
 from ctypes import wintypes
 
 ENABLED = os.environ.get('WIN_FAST_OVERLAY', '1') != '0'
+STATUS_FILE = os.environ.get('WIN_FAST_STATUS_FILE', '')
 LABELS = {'working': 'Arbeite am Desktop', 'waiting': 'Warte auf Windows', 'error': 'Schritt fehlgeschlagen'}
 COLORS = {'working': (48, 209, 88), 'waiting': (255, 159, 10), 'error': (255, 69, 58)}
 FONT = os.path.join(os.environ.get('WINDIR', r'C:\Windows'), 'Fonts', 'segoeuib.ttf')
@@ -343,12 +345,27 @@ def _start(brief=False):
         _ready.wait(3)
 
 
+def report(name, label=''):
+    if not STATUS_FILE:
+        return
+    try:
+        temporary = STATUS_FILE + '.tmp'
+        with open(temporary, 'w', encoding='utf-8') as f:
+            json.dump({'state': name, 'label': label, 't': time.time()}, f, ensure_ascii=False)
+        os.replace(temporary, STATUS_FILE)
+    except OSError:
+        pass
+
+
 def state(name, detail=''):
-    if not ENABLED or name not in LABELS:
+    if name not in LABELS:
+        return
+    label = ' '.join(detail.split())[:100] or LABELS[name]
+    report(name, label)
+    if not ENABLED:
         return
     try:
         _start()
-        label = ' '.join(detail.split())[:100] or LABELS[name]
         _q.put(('state', (name, label)))
     except Exception:
         pass
@@ -362,6 +379,7 @@ def notice(text):
 
 
 def hide(delay=0.6):
+    report('idle')
     if ENABLED and _thread is not None:
         _q.put(('hide', delay))
 

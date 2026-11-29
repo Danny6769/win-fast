@@ -10,6 +10,7 @@ from tempfile import TemporaryFile
 from uuid import UUID
 
 from .progress import status_text
+from .steps import codex_step
 
 
 def executable():
@@ -33,6 +34,8 @@ def command(server, instructions, thread_id):
               'developer_instructions': instructions}
     if os.environ.get('WIN_FAST_MACROS'):
         config['mcp_servers.win-fast.env.WIN_FAST_MACROS'] = os.environ['WIN_FAST_MACROS']
+    for key, value in (server.get('env') or {}).items():
+        config[f'mcp_servers.win-fast.env.{key}'] = value
     args = [executable(), 'exec', '--ignore-user-config', '--skip-git-repo-check', '--json',
             '--sandbox', 'danger-full-access']
     for key, value in config.items():
@@ -42,7 +45,7 @@ def command(server, instructions, thread_id):
     return args + ['-']
 
 
-def collect_events(stream, events, on_progress, finished):
+def collect_events(stream, events, on_progress, finished, on_step=None):
     with stream:
         for line in stream:
             try:
@@ -51,6 +54,8 @@ def collect_events(stream, events, on_progress, finished):
                 continue
             if not isinstance(event, dict):
                 continue
+            if on_step and not finished.is_set() and (step := codex_step(event)):
+                on_step(step)
             kind = event.get('type')
             item = event.get('item') or {}
             agent_message = kind == 'item.completed' and item.get('type') == 'agent_message'
@@ -71,7 +76,7 @@ class CodexChat:
     def reset(self):
         self.session.unlink(missing_ok=True)
 
-    def ask(self, task, server, instructions, timeout, tie, kill, cancelled, on_progress=None):
+    def ask(self, task, server, instructions, timeout, tie, kill, cancelled, on_progress=None, on_step=None):
         self.directory.mkdir(parents=True, exist_ok=True)
         thread_id = None
         if self.session.exists():
@@ -95,7 +100,7 @@ class CodexChat:
                     proc.stdin.close()
                     proc.stdout.close()
                     return False, 'Abgebrochen.'
-                reader = threading.Thread(target=collect_events, args=(proc.stdout, events, on_progress, finished_reading),
+                reader = threading.Thread(target=collect_events, args=(proc.stdout, events, on_progress, finished_reading, on_step),
                                           daemon=True, name='win-fast-codex-events')
                 reader.start()
                 try:

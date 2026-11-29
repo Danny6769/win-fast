@@ -9,14 +9,19 @@ import sys
 import threading
 import time
 import traceback
+from collections import namedtuple
 from ctypes import wintypes
 from pathlib import Path
 
-from . import overlay, voice
+from . import overlay, steps, voice
 from .codex_chat import CodexChat
 from .mdtext import GAP, Row, md_rows
+from .steps import THINK, claude_step
+from .stepview import StatusFile, StepStrip, window_title
 from .progress import status_text
 from .overlay import BITMAPINFOHEADER, BLENDFUNCTION, FONT, SS, WNDCLASSEXW, _api, ease_out_back
+
+Live = namedtuple('Live', 'provider task step t wall start')
 
 CLASS = 'winfast_dot'
 MODEL = os.environ.get('WIN_FAST_DOT_MODEL', 'sonnet')
@@ -288,10 +293,18 @@ def server_command():
     return {'command': 'uv', 'args': ['run', '--offline', '--directory', str(root), 'win-fast']}
 
 
+def status_path():
+    return HOME / 'status.json'
+
+
+def dot_server():
+    return dict(server_command(), env={'WIN_FAST_OVERLAY': '0', 'WIN_FAST_STATUS_FILE': str(status_path())})
+
+
 def stream_command(config, resume=None):
     cmd = [claude_exe(), '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
            '--replay-user-messages', '--model', MODEL, '--mcp-config', str(config), '--strict-mcp-config',
-           '--allowedTools', 'mcp__win-fast', '--permission-mode', 'bypassPermissions']
+           '--allowedTools', 'mcp__win-fast', 'mcp__bolt', '--permission-mode', 'bypassPermissions']
     if VAULT and Path(VAULT).is_dir():
         cmd += ['--add-dir', VAULT]
     if resume:
@@ -528,7 +541,11 @@ class Engine:
         self.stop()
         HOME.mkdir(parents=True, exist_ok=True)
         config = HOME / 'mcp.json'
-        config.write_text(json.dumps({'mcpServers': {'win-fast': server_command()}}), encoding='utf-8')
+        servers = {'win-fast': dot_server()}
+        bolt = Path('C:/Users/fortd/work/bolt-browser/mcp/server.mjs')
+        if bolt.exists():
+            servers['bolt'] = {'command': 'node', 'args': [str(bolt)]}
+        config.write_text(json.dumps({'mcpServers': servers}), encoding='utf-8')
         events = queue.Queue()
         cmd = stream_command(config, resume)
         self.replays = '--replay-user-messages' in cmd
@@ -559,7 +576,7 @@ class Engine:
         proc, self.proc = self.proc, None
         _kill(proc)
 
-    def ask(self, task, on_answer, on_working, on_progress=None):
+    def ask(self, task, on_answer, on_working, on_progress=None, on_step=None):
         proc, events = self.proc, self.events
         try:
             proc.stdin.write(user_line(task))
@@ -593,6 +610,8 @@ class Engine:
             if not mine:
                 if own_replay(event, task):
                     mine = self.replays = True
+                    if on_step:
+                        on_step(THINK)
                     continue
                 if replay_text(event) is not None:
                     self.replays = True
@@ -603,6 +622,8 @@ class Engine:
                 return result_of(event)
             if kind not in ('assistant', 'user'):
                 continue
+            if on_step and (step := claude_step(event)):
+                on_step(step)
             if kind == 'assistant':
                 self.context = context_of(event) or self.context
             acted = True
@@ -626,6 +647,8 @@ class Runner:
         self.jobs = {}
         self.chats = {}
         self.current = None
+        self.live = None
+        self.started = time.monotonic()
         self.provider = selected_provider()
         self.running_provider = None
         self.codex = CodexChat(HOME.parent / 'bibble-codex')
@@ -722,11 +745,17 @@ class Runner:
         if provider == self.provider:
             self.on_change()
 
+    def _step(self, task, provider, step):
+        if not (self.cancelled or self.closing) and self.running_provider == provider:
+            live = self.live
+            if step == THINK and live and live.step.image is not None:
+                return
+            self.live = Live(provider, task, step, time.monotonic(), time.time(), self.started)
+            self.on_change()
+
     def _progress(self, task, provider, text):
         if not (self.cancelled or self.closing) and self.running_provider == provider:
             self._set(task, 'working', provider=provider)
-            if provider == self.provider:
-                overlay.notice(text)
 
     def _compact(self):
         now = time.monotonic()
@@ -781,6 +810,7 @@ class Runner:
                 self.running_provider = None
                 continue
             self.cancelled = False
+            self.started = time.monotonic()
             self._take_message(task, provider)
             self._set(task, 'working')
             self.busy = True
@@ -789,9 +819,10 @@ class Runner:
                 try:
                     instructions = ('You are Bibble using Codex. Use only this Codex conversation for chat history. '
                                     + SYSTEM.format(vault=VAULT))
-                    ok, result = self.codex.ask(task, server_command(), instructions, TIMEOUT, tie_to_parent,
+                    ok, result = self.codex.ask(task, dot_server(), instructions, TIMEOUT, tie_to_parent,
                                                 _kill, lambda: self.cancelled or self.closing,
-                                                lambda text, t=task, p=provider: self._progress(t, p, text))
+                                                lambda text, t=task, p=provider: self._progress(t, p, text),
+                                                lambda step, t=task, p=provider: self._step(t, p, step))
                     if ok:
                         result, self.memo = split_vault(result)
                 except (OSError, ValueError, KeyError, TypeError) as exc:
@@ -807,7 +838,7 @@ class Runner:
             if vault:
                 self.scribe.submit(task, result, self.memo, provider)
             self._set(task, state, result, vault)
-            self.running_provider = self.current = None
+            self.running_provider = self.current = self.live = None
             if not self.closing and not self.engine.alive():
                 self._warm(self._fresh())
 
@@ -831,16 +862,19 @@ class Runner:
         def progress(text):
             self._progress(task, 'Claude', text)
 
-        reply = self.engine.ask(task, answer, working, progress)
+        def step(info):
+            self._step(task, 'Claude', info)
+
+        reply = self.engine.ask(task, answer, working, progress, step)
         if reply is None and not self.cancelled and self._fresh():
             note('engine lost before the task started, resuming the session')
             if self._warm(self._fresh()):
-                reply = self.engine.ask(task, answer, working, progress)
+                reply = self.engine.ask(task, answer, working, progress, step)
         if reply is None and not self.cancelled:
             note('engine lost before the task started, opening a new session')
             self.session = None
             if self._warm(None):
-                reply = self.engine.ask(task, answer, working, progress)
+                reply = self.engine.ask(task, answer, working, progress, step)
         if reply is None:
             return False, 'stopped' if self.cancelled else 'Claude konnte nicht gestartet werden'
         ok, text, sid = reply
@@ -1015,6 +1049,9 @@ class Dot:
         self.right = self.bottom = 0
         self._place()
         self._window()
+        self.strip = StepStrip(self.u32, self.g32, self.k32, self.s)
+        self.status_file = StatusFile(status_path())
+        steps.RESOLVE = window_title
         self.runner = Runner(self._changed)
 
     def _window(self):
@@ -1437,6 +1474,8 @@ class Dot:
             self.blocked = self._fullscreen()
             if self.visible:
                 u.SetWindowPos(self.hwnd, wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
+            if self.strip.visible:
+                u.SetWindowPos(self.strip.hwnd, wintypes.HWND(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
         if self.changed:
             self.changed = False
             self.dirty = True
@@ -1567,8 +1606,9 @@ class Dot:
         if self.alpha <= 0 and self.visible:
             u.ShowWindow(self.hwnd, 0)
             self.visible = False
+        stepping = self.strip.frame(now, self.runner.live, self.status_file.read(), not self.blocked, (pt.x, pt.y))
         if (moving or self.p != self.target or fading or bubbling or scaling or shaking or scrolling or near > 0
-                or (spinning and self.p > 0)):
+                or stepping or (spinning and self.p > 0)):
             self.interval = 1 / 60
         elif spinning or self.p > 0:
             self.interval = 1 / 30

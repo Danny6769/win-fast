@@ -1,3 +1,4 @@
+import ctypes
 import json
 import sys
 
@@ -5,7 +6,10 @@ import pytest
 
 from win_fast import dot
 from win_fast.dot import TextField, fit, pill_rect
+from win_fast import stepview, steps
 from win_fast.mdtext import inline_spans, md_rows, plain
+from win_fast.steps import Step, codex_step, tool_step
+from win_fast.stepview import StepStrip
 
 
 def test_textfield_insert_move_delete():
@@ -109,6 +113,18 @@ for line in sys.stdin:
         if n == 1:
             stray()
         emit({'type': 'user', 'isReplay': True, 'message': {'role': 'user', 'content': [{'type': 'text', 'text': task}]}})
+    if mode == 'steps':
+        if n == 1:
+            stray()
+        emit({'type': 'user', 'isReplay': True, 'message': {'role': 'user', 'content': [{'type': 'text', 'text': task}]}})
+        emit({'type': 'assistant', 'message': {'content': [{'type': 'thinking', 'thinking': 'hm'}]}})
+        emit({'type': 'assistant', 'message': {'content': [
+            {'type': 'tool_use', 'name': 'mcp__win-fast__screenshot', 'input': {'window': 'Editor'}}]}})
+        emit({'type': 'user', 'message': {'content': [{'type': 'tool_result', 'content': [
+            {'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/png', 'data': 'QUJD'}}]}]}})
+        emit({'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'name': 'mcp__win-fast__act', 'input': {
+            'steps': [{'click': {'name': 'Speichern'}}, {'key': 'ctrl+s'}], 'window': 'Editor'}}]}})
+        emit({'type': 'user', 'message': {'content': [{'type': 'tool_result', 'content': 'ok'}]}})
     if mode == 'tools':
         emit({'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'Ich schaue nach.'}]}})
         emit({'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'name': 'act'}]}})
@@ -175,6 +191,160 @@ def test_engine_answers_stay_with_their_question_despite_stray_turns(tmp_path, m
         engine.stop()
 
 
+def test_engine_reports_each_real_step_live_and_skips_foreign_turns(tmp_path, monkeypatch):
+    monkeypatch.setattr(steps, 'RESOLVE', None)
+    engine = fake_engine(tmp_path, monkeypatch, 'steps')
+    try:
+        seen = []
+        assert engine.ask('eins', lambda text: None, lambda: None, None, seen.append)[1] == 'Antwort 1 auf eins'
+        assert seen == [
+            Step('think', 'denkt nach'),
+            Step('think', 'denkt nach'),
+            Step('image', 'macht einen Screenshot · Editor', None, 'Editor'),
+            Step('image', 'schaut sich das Bild an', 'QUJD'),
+            Step('click', 'klickt „Speichern“ · Editor (+1)', None, 'Editor'),
+            Step('think', 'denkt nach'),
+            Step('write', 'schreibt die Antwort'),
+        ]
+    finally:
+        engine.stop()
+
+
+def test_tool_calls_become_short_steps_with_target_window(monkeypatch):
+    monkeypatch.setattr(steps, 'RESOLVE', None)
+    cases = [
+        (('mcp__win-fast__act', {'steps': [{'type': 'Hallo Welt', 'into': {'name': 'Suche'}}], 'window': '1234'}),
+         Step('type', 'tippt „Hallo Welt“ in „Suche“ · hwnd 1234', None, 'hwnd 1234')),
+        (('mcp__win-fast__act', {'steps': [{'key': 'ctrl+s'}], 'window': 'pid:77'}),
+         Step('key', 'Taste ctrl+s · pid:77', None, 'pid:77')),
+        (('mcp__win-fast__act', {'steps': [{'run': 'C:/Windows/notepad.exe'}]}), Step('run', 'startet notepad.exe')),
+        (('mcp__win-fast__act', {'steps': [{'click': [640, 360]}]}), Step('click', 'klickt 640,360')),
+        (('mcp__win-fast__focus_window', {'title': 'Rider'}), Step('window', 'holt nach vorn: Rider')),
+        (('mcp__win-fast__wait_for', {'name': 'OK', 'window': 'Setup'}),
+         Step('wait', 'wartet auf „OK“ · Setup', None, 'Setup')),
+        (('Read', {'file_path': 'C:/x/Film.cs'}), Step('read', 'liest Film.cs')),
+        (('Write', {'file_path': 'C:/x/notiz.md'}), Step('edit', 'schreibt notiz.md')),
+        (('Bash', {'command': 'ls', 'description': 'Dateien zeigen'}), Step('run', 'Befehl: Dateien zeigen')),
+        (('WebSearch', {'query': 'wetter wien'}), Step('web', 'sucht im Netz: wetter wien')),
+        (('Agent', {'description': 'Tests prüfen'}), Step('agent', 'instruiert Agent: Tests prüfen')),
+        (('SendMessage', {'to': 'dot-71', 'message': 'x'}), Step('chat', 'sendet an Chat dot-71')),
+        (('mcp__Windows-MCP__Click', {'loc': [1, 2]}), Step('click', 'klickt')),
+        (('mcp__blender__look', {}), Step('tool', 'nutzt blender · look')),
+        (('Grep', '{"pattern": "TODO"}'), Step('search', 'durchsucht nach TODO')),
+    ]
+    for (name, args), expected in cases:
+        assert tool_step(name, args) == expected
+
+
+def test_window_handles_and_focus_show_the_real_title(monkeypatch):
+    titles = {'1234': 'Unbenannt - Editor', 'pid:77': 'JetBrains Rider', 'focused': 'Paint'}
+    monkeypatch.setattr(steps, 'RESOLVE', titles.get)
+    assert tool_step('mcp__win-fast__act', {'steps': [{'key': 'ctrl+s'}], 'window': '1234'}) == \
+        Step('key', 'Taste ctrl+s · Unbenannt - Editor', None, 'Unbenannt - Editor')
+    assert tool_step('mcp__win-fast__act', {'steps': [{'click': {'name': 'OK'}}]}).where == 'Paint'
+    assert tool_step('mcp__win-fast__screenshot', {'window': 'pid:77'}).text == 'macht einen Screenshot · JetBrains Rider'
+    monkeypatch.setattr(steps, 'RESOLVE', lambda w: '')
+    assert tool_step('mcp__win-fast__act', {'steps': [{'key': 'a'}], 'window': '99'}).where == 'hwnd 99'
+
+
+def test_live_server_progress_replaces_the_act_summary():
+    step = Step('click', 'klickt „OK“ · Editor (+2)', None, 'Editor')
+    live = dot.Live('Claude', 'x', step, 0.0, 100.0, 0.0)
+    assert stepview.effective(live, {'state': 'working', 'label': '2/3 · Klicke: Speichern', 't': 101.0}) == \
+        Step('click', '2/3 · Klicke: Speichern · Editor', None, 'Editor')
+    assert stepview.effective(live, {'state': 'waiting', 'label': '3/3 · Warte auf Dialog', 't': 101.0}).icon == 'wait'
+    assert stepview.effective(live, {'state': 'error', 'label': 'Fehler: Klicke', 't': 101.0}).icon == 'error'
+    assert stepview.effective(live, {'state': 'working', 'label': 'alt', 't': 99.0}) == step
+    assert stepview.effective(live, {'state': 'idle', 'label': '', 't': 102.0}) == step
+    assert stepview.effective(None, {'state': 'working', 'label': 'x', 't': 1.0}) is None
+
+
+def test_status_file_is_written_by_the_server_and_read_by_the_dot(tmp_path, monkeypatch):
+    path = tmp_path / 'status.json'
+    monkeypatch.setattr(dot.overlay, 'STATUS_FILE', str(path))
+    monkeypatch.setattr(dot.overlay, 'ENABLED', False)
+    reader = stepview.StatusFile(path)
+    assert reader.read() is None
+    dot.overlay.state('working', '1/2 · Klicke: OK')
+    assert reader.read()['label'] == '1/2 · Klicke: OK'
+    dot.overlay.hide()
+    assert reader.read()['state'] == 'idle'
+
+
+def test_dot_starts_its_server_without_the_top_island_and_with_a_status_file(tmp_path, monkeypatch):
+    monkeypatch.setattr(dot, 'HOME', tmp_path)
+    server = dot.dot_server()
+    assert server['env'] == {'WIN_FAST_OVERLAY': '0', 'WIN_FAST_STATUS_FILE': str(tmp_path / 'status.json')}
+    from win_fast import codex_chat
+    monkeypatch.setattr(codex_chat, 'executable', lambda: 'codex.exe')
+    args = codex_chat.command(server, 'x', None)
+    assert 'mcp_servers.win-fast.env.WIN_FAST_OVERLAY="0"' in args
+
+
+def test_thinking_does_not_hide_the_screenshot_preview():
+    runner = make_chat_runner()
+    runner.cancelled = runner.closing = False
+    runner.running_provider, runner.started, runner.live = 'Claude', 0.0, None
+    shot = Step('image', 'schaut sich das Bild an', 'QUJD')
+    runner._step('t', 'Claude', shot)
+    runner._step('t', 'Claude', Step('think', 'denkt nach'))
+    assert runner.live.step == shot
+    runner._step('t', 'Claude', Step('click', 'klickt'))
+    assert runner.live.step.icon == 'click'
+
+
+def test_long_steps_are_cut_to_one_line():
+    assert stepview.fit_line('eins zwei drei vier fünf', 10, len) == 'eins zwei…'
+    assert stepview.fit_line('kurz\nund gut', 20, len) == 'kurz und gut'
+
+
+def test_step_notch_is_one_line_and_shows_images_large_below():
+    pytest.importorskip('PIL')
+    import base64
+    import io
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new('RGB', (1280, 720), (40, 90, 160)).save(buf, 'PNG')
+    data = base64.b64encode(buf.getvalue()).decode()
+    strip = StepStrip.__new__(StepStrip)
+    strip.setup(1.0)
+    strip.thumb = None
+    _, w1, h1 = strip.layout(Step('click', 'klickt „OK“'))
+    text, w2, h2 = strip.layout(Step('click', 'klickt ' + 'wort ' * 60))
+    assert h1 == h2 == 28 and w1 < 220 and text.endswith('…') and w2 <= 520
+    card = strip.card(data)
+    assert card.size == (420, 236) and card.getpixel((0, 0))[3] == 0 and card.getpixel((210, 118))[3] == 255
+    assert strip.H >= 28 + strip.card_gap + card.height
+    strip.thumb = card
+    shot = Step('image', 'schaut sich das Bild an', data)
+    layer = strip.content(shot, 5)
+    assert layer.size == (int(strip.layout(shot)[1]), 28)
+    strip.bits = ctypes.create_string_buffer(strip.W * strip.H * 4)
+    strip.layer, strip.prev, strip.width = layer, None, 200.0
+    strip.shown_card, strip.prev_card = card, None
+    strip._paint(1.0)
+    from PIL import Image as I
+    painted = I.frombuffer('RGBA', (strip.W, strip.H), strip.bits.raw, 'raw', 'BGRA', 0, 1)
+    assert painted.getpixel((strip.W // 2, 28 + strip.card_gap + 118))[3] == 255
+
+
+def test_step_notch_paints_a_frame_fast_enough_for_60_fps():
+    pytest.importorskip('PIL')
+    import time
+    strip = StepStrip.__new__(StepStrip)
+    strip.setup(1.5)
+    strip.thumb = None
+    strip.bits = ctypes.create_string_buffer(strip.W * strip.H * 4)
+    strip.prev = strip.content(Step('click', 'klickt „Speichern“ · Editor (+2)'), 5)
+    strip.layer = strip.content(Step('key', '2/3 · Drücke ctrl+s · Editor'), 5)
+    strip.shown_card = strip.prev_card = None
+    start = time.perf_counter()
+    for n in range(30):
+        strip.width = 200.0 + n * 6
+        strip._paint(n / 30)
+    assert (time.perf_counter() - start) / 30 < 0.008
+
+
 def test_own_replay_matches_text_and_slash_commands():
     def replay(content):
         return {'type': 'user', 'isReplay': True, 'message': {'role': 'user', 'content': content}}
@@ -206,7 +376,7 @@ class StubEngine:
         self.starts.append(resume)
         self.running = True
 
-    def ask(self, task, on_answer, on_working, on_progress=None):
+    def ask(self, task, on_answer, on_working, on_progress=None, on_step=None):
         self.asked.append(task)
         if task == '/compact':
             self.compacted = {'post_tokens': 9000, 'duration_ms': 10}
@@ -450,7 +620,7 @@ def test_engine_shows_only_explicit_main_progress_and_keeps_final_answer(tmp_pat
         engine.stop()
 
 
-def test_dot_progress_updates_use_top_notice_only(monkeypatch):
+def test_dot_progress_updates_stay_in_the_step_notch(monkeypatch):
     from types import SimpleNamespace
 
     runner = dot.Runner.__new__(dot.Runner)
@@ -462,7 +632,9 @@ def test_dot_progress_updates_use_top_notice_only(monkeypatch):
     monkeypatch.setattr(dot.overlay, 'notice', notices.append)
     runner._take_message('Workbench', 'Codex')
     runner._progress('Workbench', 'Codex', 'Prüfe Workbench')
-    assert notices == ['Prüfe Workbench']
+    assert notices == []
+    assert codex_step({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': 'STATUS: Prüfe Workbench'}}) \
+        == Step('write', 'Prüfe Workbench')
 
     preview = dot.Dot.__new__(dot.Dot)
     preview.runner = SimpleNamespace(job=runner.job, chat=runner.chat, provider='Codex')
