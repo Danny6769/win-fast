@@ -797,3 +797,44 @@ def test_new_chat_replaces_the_bubble():
     finish(runner, 'eins', 'ok')
     runner._set('/new', 'done', dot.NEW_CHAT)
     assert runner.chat['items'] == [{'task': None, 'state': 'done', 'result': dot.NEW_CHAT, 'vault': False}]
+
+
+def simulate_hover(zones, focused=True, seconds=3.0):
+    dt = 1 / 60
+    p, target, hover_t, leave_t = 0.0, 0, None, None
+    flips = []
+    for i in range(int(seconds / dt)):
+        now = i * dt
+        zone = zones(now)
+        over = zone == 'bar' or (zone == 'text' and p > 0.5)
+        hover_t, leave_t, hovering, lingering = dot.hover_update(hover_t, leave_t, now, over, target, False, False)
+        keep = focused and now - (leave_t or -1.0) < dot.GRACE and leave_t is not None
+        want = 1 if hovering or keep or lingering else 0
+        if want != target:
+            flips.append((round(now, 2), want))
+            target = want
+        p = min(1.0, p + dt / dot.OPEN) if target else max(0.0, p - dt / dot.CLOSE)
+    return flips, target
+
+
+def test_returning_to_the_text_keeps_the_dot_open():
+    for away in (0.1, 0.25, 0.4):
+        flips, target = simulate_hover(lambda t: 'bar' if t < 0.6 else 'out' if t < 0.6 + away else 'text')
+        assert flips == [(0.1, 1)] and target == 1
+
+
+def test_returning_while_it_closes_never_flickers():
+    for away in (0.5, 0.55, 0.6, 0.65, 0.7, 1.5):
+        flips, _ = simulate_hover(lambda t: 'bar' if t < 0.6 else 'out' if t < 0.6 + away else 'text')
+        assert len(flips) <= 3, (away, flips)
+        late = [f for f in flips if f[0] > 0.6 + away + 0.3]
+        assert late == [], (away, flips)
+
+
+def test_hover_opens_after_a_short_delay_but_holds_at_once_when_open():
+    _, _, hovering, _ = dot.hover_update(None, None, 1.0, True, 0, False, False)
+    assert not hovering
+    _, _, hovering, _ = dot.hover_update(None, 0.9, 1.0, True, 1, False, False)
+    assert hovering
+    _, _, hovering, _ = dot.hover_update(None, None, 1.0, True, 1, False, True)
+    assert not hovering

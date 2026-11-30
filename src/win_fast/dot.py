@@ -105,7 +105,8 @@ VOICE = voice.available() and os.environ.get('WIN_FAST_VOICE', '0') == '1'
 PROVIDER_COLORS = {'Claude': (217, 119, 87), 'Codex': (64, 140, 255)}
 ANSWER_WAIT = 0.5
 GRACE = 0.3
-LINGER = 0.18
+LINGER = 0.5
+HOVER_DELAY = 0.09
 OPEN = 0.26
 CLOSE = 0.15
 REST_AFTER = 1.2
@@ -279,6 +280,20 @@ def mic_spot(width, height, pad, he, scale):
 
 def peek_seconds(text):
     return max(3.5, min(12.0, 2.5 + len(text) / 20))
+
+
+def hover_update(hover_t, leave_t, now, over, target, suppress, blocked):
+    if over and not suppress:
+        if hover_t is None:
+            hover_t = now
+        leave_t = None
+    else:
+        hover_t = None
+        if leave_t is None:
+            leave_t = now
+    hovering = hover_t is not None and not blocked and (target == 1 or now - hover_t >= HOVER_DELAY)
+    lingering = target == 1 and not suppress and leave_t is not None and now - leave_t < LINGER
+    return hover_t, leave_t, hovering, lingering
 
 
 def claude_exe():
@@ -1501,18 +1516,10 @@ class Dot:
                      f'to={self._class(u.GetForegroundWindow())}')
         if not over and not focused:
             self.suppress = False
-        if over and not self.suppress:
-            if self.hover_t is None:
-                self.hover_t = now
-            self.leave_t = None
-        else:
-            self.hover_t = None
-            if self.leave_t is None:
-                self.leave_t = now
-        hovering = self.hover_t is not None and now - self.hover_t >= 0.09 and not self.blocked
+        self.hover_t, self.leave_t, hovering, lingering = hover_update(
+            self.hover_t, self.leave_t, now, over, self.target, self.suppress, self.blocked)
         grace = now - max(self.leave_t or 0.0, self.caret_t) < GRACE
         keep = focused and not self.suppress and (bool(self.field.text) or self.pinned or grace)
-        lingering = self.target == 1 and not self.suppress and self.leave_t is not None and now - self.leave_t < LINGER
         if now < self.peek_until:
             if hovering:
                 self.peek_seen = True
