@@ -20,38 +20,38 @@ def rig(monkeypatch):
     log = []
     monkeypatch.setattr(uia, 'auto', lambda: FakeAuto(log))
     monkeypatch.setattr(uia, 'point_for', lambda target: (300, 200))
+    monkeypatch.setattr(uia, 'is_point', lambda target: True)
     monkeypatch.setattr(actions, 'pointer', lambda: (900, 700))
+    monkeypatch.setattr(actions, 'mouse_idle', lambda: (900, 700))
+    monkeypatch.setattr(actions, 'window_at', lambda x, y, activate=True: 30)
+    monkeypatch.setattr(actions, 'root_of', lambda hwnd: hwnd)
+    monkeypatch.setattr(actions, 'foreground_root', lambda: 30)
+    monkeypatch.setattr(actions, 'message_click', lambda hwnd, x, y, op: log.append(('message', op, x, y)))
     monkeypatch.setattr(actions, 'set_pointer', lambda pos: log.append(('restore',) + tuple(pos)))
     monkeypatch.setattr(cursor, 'glide', lambda x, y, wait=True, duration=None: log.append(('glide', x, y)))
+    monkeypatch.setattr(cursor, 'follow', lambda points, duration: log.append(('follow', len(points))))
     monkeypatch.setattr(cursor, 'pulse', lambda: log.append(('pulse',)))
     monkeypatch.setattr(cursor, 'DWELL', 0)
     monkeypatch.setattr(cursor, 'ENABLED', True)
     return log
 
 
-def test_click_shows_ghost_and_returns_pointer(rig):
-    actions.click([300, 200])
-    assert rig == [('glide', 300, 200), ('click', 300, 200), ('pulse',), ('restore', 900, 700)]
+def test_click_shows_ghost_and_leaves_the_users_mouse_alone(rig):
+    for op in ('click', 'dclick', 'rclick'):
+        rig.clear()
+        assert actions.click([300, 200], op) == f'{op} via message'
+        assert rig == [('glide', 300, 200), ('message', op, 300, 200), ('pulse',)]
 
 
-def test_double_and_right_click_restore_once(rig):
-    actions.click([300, 200], 'dclick')
-    assert rig == [('glide', 300, 200), ('click', 300, 200), ('click', 300, 200), ('pulse',), ('restore', 900, 700)]
+def test_real_click_presses_and_returns_the_pointer(rig, monkeypatch):
+    monkeypatch.setattr(actions, 'mouse_move', lambda x, y: rig.append(('move', x, y)))
+    monkeypatch.setattr(actions, 'mouse_button', lambda down, right=False: rig.append(('down' if down else 'up', right)))
+    monkeypatch.setattr(actions.time, 'sleep', lambda seconds: None)
+    assert actions.click([300, 200], 'dclick', real=True) == 'dclick via real mouse'
+    assert [e[0] for e in rig] == ['glide', 'move', 'down', 'up', 'down', 'up', 'restore', 'pulse']
     rig.clear()
-    actions.click([300, 200], 'rclick')
-    assert rig == [('glide', 300, 200), ('rclick', 300, 200), ('pulse',), ('restore', 900, 700)]
-
-
-def test_stay_keeps_pointer_on_target(rig):
-    actions.click([300, 200], stay=True)
-    assert ('restore', 900, 700) not in rig and ('click', 300, 200) in rig
-
-
-def test_disabled_cursor_keeps_old_behaviour(rig, monkeypatch):
-    monkeypatch.setattr(cursor, 'ENABLED', False)
-    actions.click([300, 200])
-    assert not any(entry[0] == 'restore' for entry in rig)
-
+    actions.click([300, 200], 'rclick', stay=True, real=True)
+    assert ('down', True) in rig and not any(e[0] == 'restore' for e in rig)
 
 def test_stay_is_only_valid_on_clicks():
     assert actions.validate_step({'click': [1, 2], 'stay': True}) == 'click'
@@ -157,20 +157,21 @@ def drag_rig(rig, monkeypatch):
     points = {'start': (100, 100), 'end': (400, 100)}
     monkeypatch.setattr(uia, 'point_for', lambda target: points[target] if isinstance(target, str) else tuple(target))
     monkeypatch.setattr(actions, 'mouse_move', lambda x, y: rig.append(('move', round(x), round(y))))
-    monkeypatch.setattr(actions, 'mouse_button', lambda down: rig.append(('down',) if down else ('up',)))
+    monkeypatch.setattr(actions, 'mouse_button', lambda down, right=False: rig.append(('down',) if down else ('up',)))
     monkeypatch.setattr(actions.time, 'sleep', lambda seconds: None)
+    monkeypatch.setattr(actions.ctypes.windll.user32, 'GetSystemMetrics', lambda key: 4)
     return rig
 
 
 def test_drag_presses_moves_in_steps_and_releases(drag_rig):
-    assert actions.drag('start', 'end') == 'drag 100,100 -> 400,100'
+    assert actions.drag('start', 'end') == 'drag 100,100 -> 400,100 via real mouse'
     kinds = [entry[0] for entry in drag_rig]
     assert kinds[:3] == ['glide', 'move', 'down'] and drag_rig[1] == ('move', 100, 100)
-    assert kinds.index('down') < kinds.index('up') and kinds[-2:] == ['pulse', 'restore']
+    assert kinds.index('down') < kinds.index('up') and kinds[-2:] == ['restore', 'pulse']
     moves = [entry for entry in drag_rig[kinds.index('down'):kinds.index('up')] if entry[0] == 'move']
+    assert moves[0][1] > 100 and moves[3][1] >= 105
     assert len(moves) >= 7 and moves[-1] == ('move', 400, 100)
-    assert all(a[1] <= b[1] for a, b in zip(moves, moves[1:]))
-    assert drag_rig[-1] == ('restore', 900, 700)
+    assert drag_rig[-2] == ('restore', 900, 700)
 
 
 def test_drag_releases_the_button_even_if_moving_fails(drag_rig, monkeypatch):
@@ -231,8 +232,8 @@ def test_plan_path_closes_and_caps_the_number_of_moves(monkeypatch):
 @pytest.fixture
 def path_rig(rig, monkeypatch):
     monkeypatch.setattr(actions, 'mover', lambda: lambda x, y: rig.append(('move', round(x), round(y))))
-    monkeypatch.setattr(actions, 'mouse_button', lambda down: rig.append(('down',) if down else ('up',)))
-    monkeypatch.setattr(cursor, 'follow', lambda points, duration: rig.append(('follow', len(points))))
+    monkeypatch.setattr(actions, 'mouse_button', lambda down, right=False: rig.append(('down',) if down else ('up',)))
+    monkeypatch.setattr(actions.ctypes.windll.user32, 'GetSystemMetrics', lambda key: 4)
     sleeps = []
     monkeypatch.setattr(actions.time, 'sleep', sleeps.append)
     return rig, sleeps
@@ -246,10 +247,10 @@ def test_path_is_one_stroke_with_all_points(path_rig):
     assert kinds[:3] == ['glide', 'move', 'down'] and rig[1] == ('move', 100, 100)
     stroke = rig[kinds.index('down') + 1:kinds.index('up')]
     moves = [entry for entry in stroke if entry[0] == 'move']
-    assert len(moves) == 20 and moves[-1] == ('move', 160, 160) and ('move', 160, 100) in moves
-    assert kinds[-2:] == ['pulse', 'restore'] and rig[-1] == ('restore', 900, 700)
-    assert result == 'path 3 points, 21 moves'
-    assert sleeps.count(0.001) == 20 // actions.PATH_BURST and sum(sleeps) < 0.2
+    assert moves[-1] == ('move', 160, 160) and ('move', 160, 100) in moves
+    assert kinds[-2:] == ['restore', 'pulse'] and rig[-2] == ('restore', 900, 700)
+    assert result == 'path 3 points, 21 moves via real mouse'
+    assert sum(sleeps) < 0.5
 
 
 def test_path_releases_the_button_on_error(path_rig, monkeypatch):

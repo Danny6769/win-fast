@@ -93,10 +93,12 @@ def validate_step(step, allow_id=True):
     if len(ops) != 1:
         raise UIError('step needs exactly one of ' + ', '.join(sorted(OPS)))
     op = next(iter(ops))
-    allowed = {op, 'optional'} | ({'into', 'clear'} if op == 'type' else {'args'} if op == 'run'
+    allowed = {op, 'optional'} | ({'into', 'clear', 'real'} if op == 'type' else {'args'} if op == 'run'
                                   else {'into'} if op == 'set' else {'by', 'amount'} if op == 'scroll'
-                                  else {'stay'} if op in CLICKS else {'to', 'stay'} if op == 'drag'
-                                  else {'step', 'smooth', 'closed', 'stay'} if op == 'path' else set())
+                                  else {'stay', 'real'} if op in CLICKS else {'real'} if op in ('invoke', 'key')
+                                  else {'timeout'} if op == 'wait_for'
+                                  else {'to', 'stay', 'background'} if op == 'drag'
+                                  else {'step', 'smooth', 'closed', 'stay', 'background'} if op == 'path' else set())
     extra = set(step) - allowed
     if extra:
         raise UIError('unexpected step fields: ' + ', '.join(sorted(extra)))
@@ -157,6 +159,9 @@ def validate_step(step, allow_id=True):
                 raise UIError('wait_for needs name and/or type')
     if not isinstance(step.get('optional', False), bool):
         raise UIError('optional must be true/false')
+    for key in ('real', 'background'):
+        if not isinstance(step.get(key, False), bool):
+            raise UIError(key + ' must be true/false')
     return op
 
 
@@ -246,6 +251,90 @@ def set_pointer(pos):
     ctypes.windll.user32.SetCursorPos(int(pos[0]), int(pos[1]))
 
 
+def rect_of(control):
+    try:
+        r = control.BoundingRectangle
+        if r.right > r.left and r.bottom > r.top:
+            return (r.left, r.top, r.right, r.bottom)
+    except Exception:
+        pass
+    return None
+
+
+def show(control, label):
+    rect = rect_of(control)
+    if rect:
+        cursor.mark(rect, label)
+
+
+def work_area(handle):
+    u32 = ctypes.windll.user32
+    u32.MonitorFromWindow.restype = wintypes.HANDLE
+    monitor = u32.MonitorFromWindow(wintypes.HWND(handle), 2)
+
+    class MONITORINFO(ctypes.Structure):
+        _fields_ = [('cbSize', wintypes.DWORD), ('rcMonitor', wintypes.RECT), ('rcWork', wintypes.RECT),
+                    ('dwFlags', wintypes.DWORD)]
+
+    info = MONITORINFO()
+    info.cbSize = ctypes.sizeof(MONITORINFO)
+    u32.GetMonitorInfoW(monitor, ctypes.byref(info))
+    r = info.rcWork
+    return r.left, r.top, r.right, r.bottom
+
+
+def fit(rect, work, margin=8):
+    left, top, right, bottom = rect
+    wl, wt, wr, wb = work
+    w, h = min(right - left, wr - wl), min(bottom - top, wb - wt)
+    inside = left >= wl - margin and top >= wt - margin and right <= wr + margin and bottom <= wb + margin
+    if inside:
+        return None
+    x = min(max(left, wl), wr - w)
+    y = min(max(top, wt), wb - h)
+    return x, y, w, h
+
+
+def present(handle, label=''):
+    u32 = ctypes.windll.user32
+    hwnd = wintypes.HWND(int(handle))
+    if u32.IsIconic(hwnd):
+        u32.ShowWindow(hwnd, 9)
+    elif not u32.IsWindowVisible(hwnd):
+        u32.ShowWindow(hwnd, 5)
+    moved = False
+    if not u32.IsZoomed(hwnd):
+        r = wintypes.RECT()
+        if u32.GetWindowRect(hwnd, ctypes.byref(r)):
+            target = fit((r.left, r.top, r.right, r.bottom), work_area(handle))
+            if target:
+                u32.SetWindowPos(hwnd, None, *target, 0x0004 | 0x0010)
+                moved = True
+    try:
+        uia.focus_window(str(int(handle)))
+    except UIError:
+        pass
+    r = wintypes.RECT()
+    if label and u32.GetWindowRect(hwnd, ctypes.byref(r)):
+        cursor.mark((r.left, r.top, r.right, r.bottom), label, 0.5)
+    return moved
+
+
+def wait_new_window(timeout=2.5):
+    u32 = ctypes.windll.user32
+    before = u32.GetForegroundWindow()
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        handle = uia.pick_new(uia._top_windows(), uia.NEW['baseline'] or set())
+        if handle:
+            return handle
+        now = u32.GetForegroundWindow()
+        if now and now != before and not uia.own_overlay(now):
+            return now
+        time.sleep(0.05)
+    return 0
+
+
 def ghost(control, pulse=True):
     try:
         r = control.BoundingRectangle
@@ -257,22 +346,199 @@ def ghost(control, pulse=True):
         pass
 
 
-def click(target, op='click', stay=False):
-    a = uia.auto()
-    x, y = uia.point_for(target)
-    home = pointer() if cursor.ENABLED and not stay else None
-    cursor.glide(x, y)
-    if op == 'rclick':
-        a.RightClick(x, y, waitTime=0)
-    else:
-        a.Click(x, y, waitTime=0)
-        if op == 'dclick':
+def window_at(x, y, activate=True):
+    u32 = ctypes.windll.user32
+    u32.WindowFromPoint.argtypes = [wintypes.POINT]
+    u32.WindowFromPoint.restype = wintypes.HWND
+    u32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+    u32.GetAncestor.restype = wintypes.HWND
+    u32.GetForegroundWindow.restype = wintypes.HWND
+    u32.ChildWindowFromPointEx.argtypes = [wintypes.HWND, wintypes.POINT, wintypes.UINT]
+    u32.ChildWindowFromPointEx.restype = wintypes.HWND
+    u32.ScreenToClient.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
+    hwnd = u32.WindowFromPoint(wintypes.POINT(int(x), int(y)))
+    if not hwnd:
+        raise UIError('no window at target point')
+    root = u32.GetAncestor(hwnd, 2) or hwnd
+    if activate and u32.GetForegroundWindow() != root:
+        try:
+            uia.focus_window(str(root))
+        except UIError:
+            pass
+    seen = set()
+    while hwnd not in seen:
+        seen.add(hwnd)
+        pt = wintypes.POINT(int(x), int(y))
+        if not u32.ScreenToClient(hwnd, ctypes.byref(pt)):
+            raise UIError('cannot convert target to client coordinates')
+        child = u32.ChildWindowFromPointEx(hwnd, pt, 7)
+        if not child or child == hwnd:
+            return hwnd
+        hwnd = child
+    return hwnd
+
+
+def mouse_message(hwnd, msg, keys, x, y, client=True):
+    u32 = ctypes.windll.user32
+    pt = wintypes.POINT(int(x), int(y))
+    if client and not u32.ScreenToClient(hwnd, ctypes.byref(pt)):
+        raise UIError('cannot convert target to client coordinates')
+    pos = (pt.x & 0xFFFF) | ((pt.y & 0xFFFF) << 16)
+    u32.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    if not u32.PostMessageW(hwnd, msg, keys, pos):
+        raise UIError('Windows blocked mouse message; the target app may run as administrator')
+
+
+def message_click(hwnd, x, y, op):
+    mouse_message(hwnd, 0x0200, 0, x, y)
+    down, up, keys = (0x0204, 0x0205, 2) if op == 'rclick' else (0x0201, 0x0202, 1)
+    mouse_message(hwnd, down, keys, x, y)
+    try:
+        time.sleep(0.04)
+    finally:
+        mouse_message(hwnd, up, 0, x, y)
+    if op == 'dclick':
+        time.sleep(0.04)
+        mouse_message(hwnd, 0x0203, 1, x, y)
+        try:
             time.sleep(0.04)
-            a.Click(x, y, waitTime=0)
+        finally:
+            mouse_message(hwnd, up, 0, x, y)
+
+
+def mouse_idle():
+    pos = pointer()
+    started = still = time.monotonic()
+    while time.monotonic() - started < 1.5:
+        time.sleep(0.025)
+        now = time.monotonic()
+        latest = pointer()
+        if latest != pos:
+            pos, still = latest, now
+        if now - still >= 0.25:
+            break
+    return pos
+
+
+def real_click(x, y, op, stay=False):
+    home = mouse_idle()
+    try:
+        mouse_move(x, y)
+        time.sleep(0.02)
+        for n in range(2 if op == 'dclick' else 1):
+            if n:
+                time.sleep(min(0.04, ctypes.windll.user32.GetDoubleClickTime() / 4000))
+            try:
+                mouse_button(True, op == 'rclick')
+                time.sleep(0.045)
+            finally:
+                mouse_button(False, op == 'rclick')
+    finally:
+        if not stay:
+            set_pointer(home)
+
+
+KEY_TARGET = [None]
+TEXT_FIELDS = ('EditControl', 'DocumentControl')
+
+
+def foreground_root():
+    u32 = ctypes.windll.user32
+    u32.GetForegroundWindow.restype = wintypes.HWND
+    u32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+    u32.GetAncestor.restype = wintypes.HWND
+    hwnd = u32.GetForegroundWindow()
+    return (u32.GetAncestor(hwnd, 2) or hwnd) if hwnd else None
+
+
+def root_of(hwnd):
+    u32 = ctypes.windll.user32
+    u32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+    u32.GetAncestor.restype = wintypes.HWND
+    return u32.GetAncestor(hwnd, 2) or hwnd
+
+
+def window_title(hwnd):
+    buf = ctypes.create_unicode_buffer(256)
+    ctypes.windll.user32.GetWindowTextW(wintypes.HWND(hwnd), buf, 256)
+    return buf.value or 'another window'
+
+
+def ensure_keyboard():
+    want = KEY_TARGET[0]
+    if not want or foreground_root() == want or not ctypes.windll.user32.IsWindow(wintypes.HWND(want)):
+        return
+    try:
+        uia.focus_window(str(want))
+    except UIError:
+        pass
+    have = foreground_root()
+    if have != want:
+        raise UIError(f'keyboard focus is on "{uia.clean(window_title(have), 60)}", not on '
+                      f'"{uia.clean(window_title(want), 60)}"; nothing was typed. Click into the field again '
+                      f'(add "real": true if the window does not take focus)')
+
+
+def click(target, op='click', stay=False, real=False):
+    x, y = uia.point_for(target)
+    cursor.glide(x, y)
+    method = None
+    label = {'click': 'Klick', 'dclick': 'Doppelklick', 'rclick': 'Rechtsklick'}[op]
+    c = None
+    if not uia.is_point(target):
+        c, _ = uia.control_for(target)
+        show(c, label)
+    else:
+        cursor.mark((x - 14, y - 14, x + 14, y + 14), label, 0.4)
+    web = c is not None and is_web(c)
+    if not real and op == 'click' and c is not None:
+        if web and is_text_field(c):
+            method = None
+        elif is_text_field(c):
+            method = focus_field(c)
+        else:
+            method = activate_pattern(c, web)
+    if method is None:
+        hwnd = window_at(x, y)
+        root = root_of(hwnd)
+        KEY_TARGET[0] = root
+        if real or web or foreground_root() != root:
+            real_click(x, y, op, stay)
+            method = ('real mouse' if real else 'real mouse (web content ignores messages)' if web
+                      else 'real mouse (window did not take focus)')
+        else:
+            message_click(hwnd, x, y, op)
+            method = 'message'
+            if op == 'click' and field_missed(x, y):
+                real_click(x, y, op, stay)
+                method = 'real mouse (field did not take focus)'
+    else:
+        KEY_TARGET[0] = None
     cursor.pulse()
-    if home is not None:
-        time.sleep(cursor.DWELL)
-        set_pointer(home)
+    return f'{op} via {method}'
+
+
+def is_text_field(c):
+    return getattr(c, 'ControlTypeName', '') in TEXT_FIELDS
+
+
+def focus_field(c):
+    try:
+        c.SetFocus()
+        time.sleep(0.03)
+        if c.HasKeyboardFocus:
+            return 'focus'
+    except Exception:
+        pass
+    return None
+
+
+def field_missed(x, y):
+    try:
+        c = uia.auto().ControlFromPoint(int(x), int(y))
+        return is_text_field(c) and not c.HasKeyboardFocus
+    except Exception:
+        return False
 
 
 def mouse_move(x, y):
@@ -284,9 +550,10 @@ def mouse_move(x, y):
     _send([i])
 
 
-def mouse_button(down):
+def mouse_button(down, right=False):
     i = INPUT(type=0)
-    i.u.mi = MOUSEINPUT(0, 0, 0, 0x0002 if down else 0x0004, 0, 0)
+    flags = (0x0008 if down else 0x0010) if right else (0x0002 if down else 0x0004)
+    i.u.mi = MOUSEINPUT(0, 0, 0, flags, 0, 0)
     _send([i])
 
 
@@ -349,88 +616,116 @@ def mover():
     return move
 
 
-def trace(points, step=6, smooth=False, closed=False, stay=False):
-    pts = plan_path(points, step, smooth, closed)
-    home = pointer() if cursor.ENABLED and not stay else None
+def stroke(pts, move, pause, stay=False, background=False):
     cursor.glide(pts[0][0], pts[0][1])
-    move = mover()
-    move(*pts[0])
-    time.sleep(0.03)
-    mouse_button(True)
-    released = False
+    hwnd = window_at(*pts[0], activate=not background)
+    home = None if background else mouse_idle()
+    if background:
+        move = lambda x, y: mouse_message(hwnd, 0x0200, 1, x, y)
+        button = lambda down, point: mouse_message(hwnd, 0x0201 if down else 0x0202, 1 if down else 0, *point)
+    else:
+        button = lambda down, point: mouse_button(down)
+    last = pts[0]
     try:
-        time.sleep(0.04)
-        cursor.follow(pts, len(pts) / PATH_BURST * 0.0016)
-        for n, (x, y) in enumerate(pts[1:], 1):
-            move(x, y)
-            if n % PATH_BURST == 0:
-                time.sleep(0.001)
-        time.sleep(0.04)
-        mouse_button(False)
-        released = True
+        if background:
+            mouse_message(hwnd, 0x0200, 0, *last)
+        else:
+            move(*last)
+        time.sleep(0.02)
+        try:
+            button(True, last)
+            time.sleep(0.045)
+            dx, dy = next(((p[0] - last[0], p[1] - last[1]) for p in pts[1:] if p != last), (1, 0))
+            u32 = ctypes.windll.user32
+            scale = min((max(1, u32.GetSystemMetrics(k)) + 1) / abs(d)
+                        for k, d in ((68, dx), (69, dy)) if d)
+            start = last
+            lead = [(start[0] + dx * scale * i / 4, start[1] + dy * scale * i / 4) for i in range(1, 5)]
+            cursor.follow([start, *lead], 0.08)
+            for last in lead:
+                move(*last)
+                time.sleep(0.02)
+            first = 1
+            threshold = (dx * dx + dy * dy) * scale
+            while first < len(pts) - 1 and (pts[first][0] - start[0]) * dx + (pts[first][1] - start[1]) * dy < threshold:
+                first += 1
+            remaining = pts[first:]
+            cursor.follow([last, *remaining], pause * len(remaining) if pause else len(remaining) / PATH_BURST * 0.0016)
+            for n, last in enumerate(remaining, 1):
+                move(*last)
+                if pause:
+                    time.sleep(pause)
+                elif n % PATH_BURST == 0:
+                    time.sleep(0.001)
+            x, y = pts[-1]
+            hover = [(x + 1, y), (x, y + 1), (x, y)]
+            cursor.follow([last, *hover], 0.15)
+            for last in hover:
+                move(*last)
+                time.sleep(0.05)
+        finally:
+            button(False, last)
     finally:
-        if not released:
-            mouse_button(False)
+        if home is not None and not stay:
+            set_pointer(home)
     cursor.pulse()
-    if home is not None:
-        time.sleep(cursor.DWELL)
-        set_pointer(home)
-    return f'path {len(points)} points, {len(pts)} moves'
 
 
-def drag(source, target, stay=False):
+def trace(points, step=6, smooth=False, closed=False, stay=False, background=False):
+    pts = plan_path(points, step, smooth, closed)
+    stroke(pts, None if background else mover(), 0, stay, background)
+    return f'path {len(points)} points, {len(pts)} moves via ' + ('message' if background else 'real mouse')
+
+
+def drag(source, target, stay=False, background=False):
     x0, y0 = uia.point_for(source)
     x1, y1 = uia.point_for(target)
-    home = pointer() if cursor.ENABLED and not stay else None
-    cursor.glide(x0, y0)
-    mouse_move(x0, y0)
-    time.sleep(0.03)
-    mouse_button(True)
-    released = False
+    path = drag_path((x0, y0), (x1, y1))
+    pts = [(x0, y0)]
+    for i in range(1, len(path) + 1):
+        t = i / len(path)
+        t = t * t * (3 - 2 * t)
+        pts.append((x0 + (x1 - x0) * t, y0 + (y1 - y0) * t))
+    stroke(pts, mouse_move, max(0.008, min(0.02, 0.45 / len(path))), stay, background)
+    return f'drag {x0},{y0} -> {x1},{y1} via ' + ('message' if background else 'real mouse')
+
+
+WEB_PATTERNS = (('Invoke', 'Invoke'), ('Toggle', 'Toggle'), ('ExpandCollapse', 'Expand'))
+PATTERNS = (('Invoke', 'Invoke'), ('Toggle', 'Toggle'), ('SelectionItem', 'Select'), ('ExpandCollapse', 'Expand'),
+            ('LegacyIAccessible', 'DoDefaultAction'))
+
+
+def is_web(c):
     try:
-        time.sleep(0.09)
-        path = drag_path((x0, y0), (x1, y1))
-        pause = max(0.008, min(0.02, 0.45 / len(path)))
-        cursor.glide(x1, y1, wait=False, duration=pause * len(path))
-        for x, y in path:
-            mouse_move(x, y)
-            time.sleep(pause)
-        mouse_move(x1, y1)
-        time.sleep(0.12)
-        mouse_button(False)
-        released = True
-    finally:
-        if not released:
-            mouse_button(False)
-    cursor.pulse()
-    if home is not None:
-        time.sleep(cursor.DWELL)
-        set_pointer(home)
-    return f'drag {x0},{y0} -> {x1},{y1}'
+        return str(c.FrameworkId or '') == 'Chrome'
+    except Exception:
+        return False
 
 
-def invoke(target):
-    a = uia.auto()
-    c, _ = uia.control_for(target)
-    for name, method in (('Invoke', 'Invoke'), ('Toggle', 'Toggle'),
-                         ('SelectionItem', 'Select'), ('ExpandCollapse', 'Expand')):
-        try:
-            p = c.GetPattern(getattr(a.PatternId, name + 'Pattern'))
-        except Exception:
+def activate_pattern(c, web=False):
+    if getattr(c, 'ControlTypeName', '') in ('EditControl', 'DocumentControl'):
+        return None
+    if web and getattr(c, 'ControlTypeName', '') in ('ListItemControl', 'TreeItemControl', 'DataItemControl',
+                                                     'TextControl', 'GroupControl', 'CustomControl'):
+        return None
+    for name, method in (WEB_PATTERNS if web else PATTERNS):
+        p = _pattern(c, name)
+        if p and name == 'LegacyIAccessible' and getattr(p, 'DefaultAction', None) == '':
             p = None
         if p:
-            if name == 'ExpandCollapse' and p.ExpandCollapseState == 1:
-                method = 'Collapse'
-            ghost(c)
             try:
+                if name == 'ExpandCollapse' and p.ExpandCollapseState == 1:
+                    method = 'Collapse'
                 getattr(p, method)()
             except Exception as exc:
                 if getattr(exc, 'hresult', None) == -2147220991 or '-2147220991' in str(exc):
-                    return f'{name}.{method} (target closed itself)'
-                raise
-            return f'{name}.{method}'
-    click(target)
-    return 'click'
+                    return f'{name} (target closed itself)'
+                continue
+            return name
+
+
+def invoke(target, real=False):
+    return click(target, real=real)
 
 
 def expand(target):
@@ -522,6 +817,7 @@ def set_value(target, value):
 def _set_value(target, value):
     c, rec = uia.control_for(target)
     ghost(c, pulse=False)
+    show(c, 'Setzen')
     if isinstance(value, bool):
         p = _pattern(c, 'Toggle')
         if p:
@@ -550,6 +846,17 @@ def _set_value(target, value):
             p.SetValue(float(value), 0)
             return 'RangeValue.SetValue'
         value = str(value)
+    if is_web(c) and is_text_field(c):
+        click(target)
+        ensure_keyboard()
+        press('ctrl+a')
+        lines = str(value).replace('\r\n', '\n').split('\n')
+        for n, line in enumerate(lines):
+            if n:
+                press('shift+enter')
+            if line:
+                type_text(line)
+        return f'typed {len(value)} chars (web field)'
     p = _pattern(c, 'Value')
     if p and not p.IsReadOnly:
         if window_text(c, value):
@@ -670,20 +977,13 @@ def _scroll(target, by='down', amount=1):
                 break
             if not c:
                 break
-    home = pointer()
     pos = uia.point_for(target)
     delta = 120 * 60 if by in ('top', 'bottom') else round(120 * 3 * amount)
     if by in ('down', 'left', 'bottom'):
         delta = -delta
-    i = INPUT(type=0)
-    i.u.mi = MOUSEINPUT(0, 0, delta, 0x1000 if by in ('left', 'right') else 0x0800, 0, 0)
-    try:
-        set_pointer(pos)
-        _send([i])
-        time.sleep(0.03)
-    finally:
-        set_pointer(home)
-    return 'wheel'
+    hwnd = window_at(*pos, activate=False)
+    mouse_message(hwnd, 0x020E if by in ('left', 'right') else 0x020A, (delta & 0xFFFF) << 16, *pos, client=False)
+    return 'wheel via message'
 
 
 def window_signature():
@@ -759,24 +1059,29 @@ def run_step(step, op):
         from . import guard
         guard.check(None)
     if op in CLICKS:
-        click(v, op, step.get('stay', False))
-        return op
+        return click(v, op, step.get('stay', False), step.get('real', False))
     if op == 'drag':
-        return drag(v, step['to'], step.get('stay', False))
+        return drag(v, step['to'], step.get('stay', False), step.get('background', False))
     if op == 'path':
-        return trace(v, step.get('step', 6), step.get('smooth', False), step.get('closed', False), step.get('stay', False))
+        return trace(v, step.get('step', 6), step.get('smooth', False), step.get('closed', False),
+                     step.get('stay', False), step.get('background', False))
     if op == 'invoke':
-        return 'invoke ' + invoke(v)
+        return 'invoke ' + invoke(v, step.get('real', False))
     if op == 'expand':
         return 'expand ' + expand(v)
     if op == 'key':
+        ensure_keyboard()
         press(v)
         return 'key ' + v
     if op == 'type':
         if 'into' in step:
             c, _ = uia.control_for(step['into'])
             ghost(c, pulse=False)
+            show(c, 'Tippen')
             c.SetFocus()
+            KEY_TARGET[0] = None
+        else:
+            ensure_keyboard()
         if step.get('clear'):
             press('ctrl+a')
             press('delete')
@@ -786,15 +1091,32 @@ def run_step(step, op):
         took, early = settle(v)
         return f'sleep {v:g}s' + (f' (screen settled after {took:.1f}s)' if early else '')
     if op == 'focus':
-        return 'focus ' + uia.focus_window(v)
+        KEY_TARGET[0] = None
+        result = uia.focus_window(v)
+        try:
+            present(int(result.split()[1]), 'Vorne')
+        except (ValueError, IndexError):
+            pass
+        return 'focus ' + result
     if op == 'run':
+        KEY_TARGET[0] = None
         args = step.get('args', '')
         if not isinstance(args, str):
             raise UIError('run args must be text')
         how = launch(v, args)
+        handle = wait_new_window()
+        if handle:
+            from . import layout
+            if handle not in (uia.NEW['baseline'] or set()):
+                layout.remember(handle)
+            present(handle, 'Geöffnet')
+            buf = ctypes.create_unicode_buffer(256)
+            ctypes.windll.user32.GetWindowTextW(wintypes.HWND(handle), buf, 256)
+            return f'run {uia.clean(v, 60)} ({how}); in front: win {handle} "{uia.clean(buf.value, 60)}"'
         return f'run {uia.clean(v, 60)} ({how})'
     if op == 'wait_for':
         sels, timeout = wait_selectors(v)
+        timeout = step.get('timeout', timeout)
         for sel in sels:
             sel.setdefault('window', 'focused')
         r = uia.wait_any(sels, timeout)

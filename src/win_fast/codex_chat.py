@@ -6,7 +6,7 @@ import subprocess
 import threading
 import time
 from pathlib import Path
-from tempfile import TemporaryFile
+from tempfile import TemporaryDirectory, TemporaryFile
 from uuid import UUID
 
 from .progress import status_text
@@ -26,12 +26,15 @@ def executable():
     return exe
 
 
-def command(server, instructions, thread_id):
+def command(server, instructions, thread_id, image=None):
     config = {'mcp_servers.win-fast.command': server['command'],
               'mcp_servers.win-fast.args': server['args'],
               'mcp_servers.win-fast.required': True,
               'approval_policy': 'never',
+              'model_reasoning_effort': os.environ.get('WIN_FAST_DOT_CODEX_EFFORT', 'low'),
               'developer_instructions': instructions}
+    if os.environ.get('WIN_FAST_DOT_CODEX_MODEL'):
+        config['model'] = os.environ['WIN_FAST_DOT_CODEX_MODEL']
     if os.environ.get('WIN_FAST_MACROS'):
         config['mcp_servers.win-fast.env.WIN_FAST_MACROS'] = os.environ['WIN_FAST_MACROS']
     for key, value in (server.get('env') or {}).items():
@@ -42,6 +45,8 @@ def command(server, instructions, thread_id):
         args.extend(['-c', f'{key}={json.dumps(value, ensure_ascii=False)}'])
     if thread_id:
         args.extend(['resume', thread_id])
+    if image:
+        args.extend(['--image', str(image)])
     return args + ['-']
 
 
@@ -72,6 +77,7 @@ class CodexChat:
         self.directory = directory
         self.session = directory / 'thread.json'
         self.proc = None
+        self.ambient = None
 
     def reset(self):
         self.session.unlink(missing_ok=True)
@@ -87,8 +93,15 @@ class CodexChat:
         events = []
         finished_reading = threading.Event()
         timed_out = False
-        with TemporaryFile(mode='w+', encoding='utf-8', errors='replace') as error_stream:
-            proc = subprocess.Popen(command(server, instructions, thread_id), cwd=self.directory,
+        context, image = self.ambient.snapshot() if self.ambient else ('', None)
+        if context:
+            task += '\n\n' + context
+        with TemporaryDirectory(prefix='win-fast-ambient-') as temporary, \
+                TemporaryFile(mode='w+', encoding='utf-8', errors='replace') as error_stream:
+            image_path = Path(temporary) / 'screen.jpg' if image else None
+            if image_path:
+                image_path.write_bytes(image)
+            proc = subprocess.Popen(command(server, instructions, thread_id, image_path), cwd=self.directory,
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=error_stream,
                                     text=True, encoding='utf-8', errors='replace',
                                     creationflags=subprocess.CREATE_NO_WINDOW)

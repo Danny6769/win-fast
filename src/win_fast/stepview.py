@@ -6,7 +6,7 @@ import os
 from ctypes import wintypes
 
 from .overlay import BITMAPINFOHEADER, BLENDFUNCTION, COLORS, DESKTOP_CLASS, SS, WNDCLASSEXW, ease_out_back
-from .steps import server_step
+from .steps import THINK, server_step
 
 CLASS = 'winfast_steps'
 OWN = {'winfast_dot', 'winfast_cursor', 'winfast_notice', 'winfast_island', CLASS}
@@ -22,6 +22,10 @@ HOVER_ALPHA = 0.12
 HOVER_FADE = 0.15
 EXCLUDE_FROM_CAPTURE = 0x11
 ACTIVE = ('working', 'waiting', 'error')
+RED = COLORS['error'] + (245,)
+ALERT_HOLD = 1.8
+AGAIN = 'nochmal: '
+REPEATS = ('click', 'type', 'key', 'run', 'edit')
 
 
 def ease(t):
@@ -113,6 +117,40 @@ def effective(live, status):
             and status['t'] >= live.wall - 0.05 and status.get('label')):
         return server_step(status['state'], status['label'], live.step.where)
     return live.step
+
+
+class Review:
+    def __init__(self):
+        self.key = None
+        self.task = None
+        self.done = set()
+        self.result = None
+        self.alert = None
+        self.alert_t = 0.0
+
+    def step(self, now, live):
+        if live is None:
+            self.key = self.task = self.result = self.alert = None
+            self.done = set()
+            return None
+        task = (live.task, live.start)
+        if task != self.task:
+            self.task, self.done, self.alert = task, set(), None
+        key = (live.t, live.step)
+        if key != self.key:
+            self.key = key
+            step = live.step
+            plain = step.icon in REPEATS and step.image is None and not step.alert and not step.text.startswith(AGAIN)
+            if plain and step.text in self.done:
+                step = step._replace(text=AGAIN + step.text, alert=True)
+            elif plain:
+                self.done.add(step.text)
+            if step.alert:
+                self.alert, self.alert_t = step, now
+            self.result = step
+        if self.result == THINK and self.alert is not None and now - self.alert_t < ALERT_HOLD:
+            return self.alert
+        return self.result
 
 
 def fit_line(text, room, measure):
@@ -220,6 +258,7 @@ class StepStrip:
         self.layer_key = None
         self.thumb = None
         self.thumb_data = None
+        self.review = Review()
         self.alpha = 0.0
         self.fade = 1.0
         self.goal = 0.0
@@ -317,7 +356,7 @@ class StepStrip:
         mark = 12 * u
         draw_icon(d, step.icon, mark + 7 * u, cy, 6 * u, WHITE, max(1, round(1.3 * u)))
         x = mark + self.mark_width(step) * ss + 8 * u
-        d.text((x, cy), text, font=self.font, fill=(255, 255, 255, 240), anchor='lm')
+        d.text((x, cy), text, font=self.font, fill=RED if step.alert else (255, 255, 255, 240), anchor='lm')
         if secs:
             d.text((w * ss - 14 * u, cy), f'{secs} s', font=self.font_time, fill=(255, 255, 255, 140), anchor='rm')
         return img.reduce(ss)
@@ -327,7 +366,8 @@ class StepStrip:
             self.width_from, self.width_to, self.width_t = self.width, target, now
 
     def frame(self, now, live, status, show, cursor=None):
-        step = effective(live, status)
+        reviewed = self.review.step(now, live)
+        step = effective(live._replace(step=reviewed) if live is not None else None, status)
         start = live.start if live is not None else now
         secs = int(now - start) if step is not None and now - start >= SHOW_TIME else 0
         if step is not None and step != self.step:

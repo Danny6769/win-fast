@@ -217,14 +217,14 @@ def test_tool_calls_become_short_steps_with_target_window(monkeypatch):
          Step('type', 'tippt „Hallo Welt“ in „Suche“ · hwnd 1234', None, 'hwnd 1234')),
         (('mcp__win-fast__act', {'steps': [{'key': 'ctrl+s'}], 'window': 'pid:77'}),
          Step('key', 'Taste ctrl+s · pid:77', None, 'pid:77')),
-        (('mcp__win-fast__act', {'steps': [{'run': 'C:/Windows/notepad.exe'}]}), Step('run', 'startet notepad.exe')),
+        (('mcp__win-fast__act', {'steps': [{'run': 'C:/Windows/notepad.exe'}]}), Step('run', 'öffnet Editor')),
         (('mcp__win-fast__act', {'steps': [{'click': [640, 360]}]}), Step('click', 'klickt 640,360')),
         (('mcp__win-fast__focus_window', {'title': 'Rider'}), Step('window', 'holt nach vorn: Rider')),
         (('mcp__win-fast__wait_for', {'name': 'OK', 'window': 'Setup'}),
          Step('wait', 'wartet auf „OK“ · Setup', None, 'Setup')),
         (('Read', {'file_path': 'C:/x/Film.cs'}), Step('read', 'liest Film.cs')),
         (('Write', {'file_path': 'C:/x/notiz.md'}), Step('edit', 'schreibt notiz.md')),
-        (('Bash', {'command': 'ls', 'description': 'Dateien zeigen'}), Step('run', 'Befehl: Dateien zeigen')),
+        (('Bash', {'command': 'ls', 'description': 'Dateien zeigen'}), Step('read', 'schaut in den Ordner')),
         (('WebSearch', {'query': 'wetter wien'}), Step('web', 'sucht im Netz: wetter wien')),
         (('Agent', {'description': 'Tests prüfen'}), Step('agent', 'instruiert Agent: Tests prüfen')),
         (('SendMessage', {'to': 'dot-71', 'message': 'x'}), Step('chat', 'sendet an Chat dot-71')),
@@ -669,7 +669,8 @@ def rows_of(runner):
                                   for i in runner.chat['items']], 100, chars))
 
 
-def test_user_messages_show_until_every_answer_is_in_then_only_the_answer():
+def test_user_messages_show_until_every_answer_is_in_then_only_the_answer(monkeypatch):
+    monkeypatch.setenv('WIN_FAST_DOT_QUICK', '0')
     runner = make_chat_runner()
     runner.submit('öffne Paint')
     runner.submit('und mal ein Herz')
@@ -838,3 +839,316 @@ def test_hover_opens_after_a_short_delay_but_holds_at_once_when_open():
     assert hovering
     _, _, hovering, _ = dot.hover_update(None, None, 1.0, True, 1, False, True)
     assert not hovering
+
+
+def test_ambient_records_only_changes_and_keeps_twelve(monkeypatch):
+    from win_fast import ambient
+
+    active = iter([('YouTube', 'chrome.exe')] * 3 + [None] * 2
+                  + [(f'File {i}', 'Code.exe') for i in range(14)])
+    monkeypatch.setattr(ambient, 'foreground', lambda: next(active))
+    monkeypatch.setattr(ambient, 'grab', lambda: b'jpeg')
+    context = ambient.Ambient()
+    for _ in range(5):
+        context.tick()
+    assert len(context.changes) == 1
+    for _ in range(14):
+        context.tick()
+    assert len(context.changes) == 12
+    assert context.changes[0][1:] == ('File 2', 'Code.exe')
+    assert context.changes[-1][1:] == ('File 13', 'Code.exe')
+
+
+def test_ambient_skips_all_own_window_classes(monkeypatch):
+    from types import SimpleNamespace
+    from win_fast import ambient
+
+    class Foreground:
+        def __call__(self):
+            return 42
+
+    window_class = ['winfast_dot']
+
+    def class_name(handle, buf, size):
+        buf.value = window_class[0]
+
+    def title(handle, buf, size):
+        buf.value = 'YouTube'
+
+    user32 = SimpleNamespace(GetForegroundWindow=Foreground(), GetClassNameW=class_name,
+                             GetWindowTextW=title, GetWindowThreadProcessId=lambda *a: None)
+    monkeypatch.setattr(ctypes.windll, 'user32', user32)
+    monkeypatch.setattr(ambient.uia, 'process_exe', lambda pid: 'chrome.exe')
+    for name in ('winfast_dot', 'winfast_cursor', 'winfast_notice', 'winfast_island', 'winfast_steps'):
+        window_class[0] = name
+        assert ambient.foreground() is None
+    window_class[0] = 'Chrome_WidgetWin_1'
+    assert ambient.foreground() == ('YouTube', 'chrome.exe')
+
+
+def test_ambient_grab_is_small_jpeg_and_can_be_disabled(monkeypatch):
+    import io
+    from PIL import Image
+    from win_fast import ambient
+
+    monkeypatch.setattr(ambient.ImageGrab, 'grab', lambda: Image.new('RGB', (1600, 2560)))
+    image = Image.open(io.BytesIO(ambient.grab()))
+    assert image.format == 'JPEG' and image.size == (800, 1280)
+    monkeypatch.setenv('WIN_FAST_DOT_AMBIENT', '0')
+    assert not ambient.enabled()
+    monkeypatch.setenv('WIN_FAST_DOT_AMBIENT', '1')
+    assert ambient.enabled()
+
+
+def test_user_line_context_image_and_replay_keep_the_task():
+    import base64
+
+    context = "Kontext (automatisch): zuletzt aktiv: 09:51 Chrome - 'YouTube'; jetzt: Chrome"
+    event = json.loads(dot.user_line('öffne Paint', context, b'jpeg'))
+    assert event == {'type': 'user', 'message': {'role': 'user', 'content': [
+        {'type': 'text', 'text': 'öffne Paint'}, {'type': 'text', 'text': context},
+        {'type': 'image', 'source': {'type': 'base64', 'media_type': 'image/jpeg',
+                                     'data': base64.b64encode(b'jpeg').decode()}}]}}
+    event['isReplay'] = True
+    assert dot.own_replay(event, 'öffne Paint')
+    assert not dot.own_replay(event, 'öffne')
+    event = json.loads(dot.user_line('Kontext (automatisch): selbst getippt', context))
+    event['isReplay'] = True
+    assert dot.own_replay(event, 'Kontext (automatisch): selbst getippt')
+
+
+def test_engine_adds_ambient_context_before_writing(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    engine = fake_engine(tmp_path, monkeypatch, 'replay')
+    engine.ambient = SimpleNamespace(snapshot=lambda: ('Kontext (automatisch): Editor', b'jpeg'))
+    try:
+        assert engine.ask('eins', lambda text: None, lambda: None) == (True, 'Antwort 1 auf eins', 'sid-7')
+    finally:
+        engine.stop()
+
+
+def test_ambient_refresh_is_bounded_and_cached_images_are_immediate(monkeypatch):
+    import threading
+    import time
+    from win_fast import ambient
+
+    context = ambient.Ambient()
+    blocked, release = threading.Event(), threading.Event()
+    monkeypatch.setattr(ambient, 'foreground', lambda: ('Editor', 'notepad.exe'))
+
+    def slow_grab():
+        blocked.set()
+        release.wait(2)
+        return b'fresh'
+
+    monkeypatch.setattr(ambient, 'grab', slow_grab)
+    context.image = b'old'
+    context.start()
+    try:
+        assert blocked.wait(1)
+        start = time.perf_counter()
+        text, image = context.snapshot()
+        assert time.perf_counter() - start < 0.15
+        assert image == b'old' and 'jetzt:' in text and 'notepad.exe' in text
+        release.set()
+        assert context.ready.wait(1)
+        start = time.perf_counter()
+        assert context.snapshot()[1] == b'fresh'
+        assert time.perf_counter() - start < 0.05
+    finally:
+        release.set()
+        context.stop()
+
+
+INTERVENING_CLAUDE = r'''
+import json, sys
+def emit(event):
+    print(json.dumps(event), flush=True)
+first = json.loads(sys.stdin.readline())
+emit(dict(first, isReplay=True))
+emit({'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'name': 'act'}]}})
+control = json.loads(sys.stdin.readline())
+assert control['type'] == 'control_request' and control['request']['subtype'] == 'interrupt'
+second = json.loads(sys.stdin.readline())
+assert second['message']['content'][0]['text'] == 'Der Nutzer greift ein: zwei (vorherige Aufgabe: eins)'
+emit({'type': 'result', 'is_error': True, 'result': 'old interrupted'})
+emit(dict(second, isReplay=True))
+emit({'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'Antwort zwei'}]}})
+emit({'type': 'result', 'subtype': 'success', 'result': 'Antwort zwei', 'session_id': 'sid-7'})
+for line in sys.stdin:
+    event = json.loads(line)
+    emit(dict(event, isReplay=True))
+    emit({'type': 'result', 'result': 'Antwort drei', 'session_id': 'sid-7'})
+'''
+
+
+def test_runner_intervenes_in_busy_engine_and_assigns_answer_to_new_message(tmp_path, monkeypatch):
+    import threading
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(sys.modules[__name__], 'FAKE_CLAUDE', INTERVENING_CLAUDE)
+    engine = fake_engine(tmp_path, monkeypatch, 'plain')
+    snapshots = []
+    engine.ambient = SimpleNamespace(snapshot=lambda: (snapshots.append(threading.get_ident()) or
+                                                       'Kontext (automatisch): Editor', b'jpeg'))
+    runner = make_runner(tmp_path, monkeypatch, [])
+    runner.engine = engine
+    runner.running_provider, runner.busy = 'Claude', True
+    runner.tasks = __import__('queue').Queue()
+    runner.closing = False
+    ready = threading.Event()
+    runner._step = lambda *a: ready.set()
+    runner._take_message('eins', 'Claude')
+    runner._set('eins', 'working')
+    replies = []
+
+    def work():
+        ok, text = runner._run('eins')
+        runner._set(runner.current['task'], 'done' if ok else 'error', text)
+        replies.append((ok, text))
+
+    worker = threading.Thread(target=work, daemon=True)
+    worker.start()
+    try:
+        assert ready.wait(2)
+        runner.submit('zwei')
+        worker.join(3)
+        assert not worker.is_alive()
+        assert replies == [(True, 'Antwort zwei')]
+        assert runner.tasks.empty()
+        assert snapshots and threading.get_ident() not in snapshots
+        assert [(i['task'], i['state'], i['result']) for i in runner.chat['items']] == [
+            ('eins', 'done', 'Durch neue Nachricht unterbrochen.'), ('zwei', 'done', 'Antwort zwei')]
+        assert engine.ask('drei', lambda text: None, lambda: None)[1] == 'Antwort drei'
+        assert not engine.intervene('zu spät')
+    finally:
+        engine.stop()
+
+
+def test_codex_still_queues_while_busy():
+    runner = make_chat_runner()
+    runner.provider = runner.running_provider = 'Codex'
+    runner.busy = True
+    runner.submit('weiter')
+    assert runner.tasks.get_nowait() == ('task', 'weiter', 'Codex')
+
+
+@pytest.mark.parametrize(('stalled', 'alive', 'expected'), [
+    (0, True, ''), (3.1, True, ''), (19.99, True, ''),
+    (20, True, 'ui thread stalled for 20 s'), (40, True, 'ui thread stalled for 20 s'),
+    (0, False, 'runner worker died')])
+def test_watchdog_restart_decision(stalled, alive, expected):
+    assert dot.restart_reason(stalled, alive) == expected
+
+
+def test_watchdog_spawns_detached_same_interpreter_and_kills_engines(monkeypatch):
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    calls = []
+    process = SimpleNamespace(poll=lambda: None, kill=lambda: calls.append('kill'))
+    panel = dot.Dot.__new__(dot.Dot)
+    panel.runner = SimpleNamespace(engine=SimpleNamespace(proc=process), codex=SimpleNamespace(proc=process))
+    monkeypatch.setattr(dot, 'note', lambda text, **kw: calls.append((text, kw)))
+    monkeypatch.setattr(dot.subprocess, 'Popen', lambda args, **kw: calls.append((args, kw)))
+    monkeypatch.setattr(dot.os, '_exit', lambda code: calls.append(('exit', code)))
+    panel._restart('runner worker died')
+    assert calls[0] == ('self restart: runner worker died', {'sync': True})
+    args, options = calls[1]
+    assert Path(args[0]).parent == Path(sys.executable).parent
+    assert args[1:] == ['-m', 'win_fast.dot']
+    assert options['env']['WIN_FAST_DOT_RESTART'] == '1'
+    assert options['creationflags'] == dot.NO_WINDOW | dot.subprocess.DETACHED_PROCESS
+    assert calls[2:] == ['kill', 'kill', ('exit', 1)]
+
+
+def test_codex_attaches_context_and_temporary_image_and_cleans_up(tmp_path, monkeypatch):
+    from pathlib import Path
+    from types import SimpleNamespace
+    from win_fast import codex_chat
+
+    paths = []
+    program = r'''
+import json, pathlib, sys
+assert pathlib.Path(sys.argv[1]).read_bytes() == b'jpeg'
+assert sys.stdin.read() == 'eins\n\nKontext (automatisch): Editor'
+print(json.dumps({'type': 'thread.started', 'thread_id': '9c0aa008-232e-4f85-b29f-a852bff079f1'}))
+print(json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': 'ok'}}))
+print(json.dumps({'type': 'turn.completed'}))
+'''
+
+    def command(server, instructions, thread_id, image):
+        paths.append(Path(image))
+        return [sys.executable, '-u', '-c', program, str(image)]
+
+    monkeypatch.setattr(codex_chat, 'command', command)
+    chat = codex_chat.CodexChat(tmp_path)
+    chat.ambient = SimpleNamespace(snapshot=lambda: ('Kontext (automatisch): Editor', b'jpeg'))
+    assert chat.ask('eins', {}, '', 5, lambda p: None, lambda p: p.kill(), lambda: False) == (True, 'ok')
+    assert paths and not paths[0].exists()
+
+
+def test_codex_image_flag_is_on_both_initial_and_resumed_commands(monkeypatch):
+    from win_fast import codex_chat
+
+    monkeypatch.setattr(codex_chat, 'executable', lambda: 'codex.exe')
+    server = {'command': 'win-fast', 'args': []}
+    for session in (None, 'session'):
+        args = codex_chat.command(server, '', session, 'screen.jpg')
+        assert args[-3:] == ['--image', 'screen.jpg', '-']
+        if session:
+            assert args[-5:-3] == ['resume', session]
+
+
+@pytest.mark.parametrize('restart', [False, True])
+def test_restart_flag_retries_mutex_without_leaking_handles(monkeypatch, restart):
+    from types import SimpleNamespace
+
+    calls = []
+
+    def create(*args):
+        attempts = calls.count('create')
+        calls.append('create')
+        ctypes.set_last_error(183 if attempts < 2 else 0)
+        return 42
+
+    k32 = SimpleNamespace(CreateMutexW=create, CloseHandle=lambda handle: calls.append(('close', handle)))
+    monkeypatch.setattr(dot, '_api', lambda: (None, None, k32))
+    monkeypatch.setattr(dot, '_extend', lambda *args: None)
+    monkeypatch.setattr(dot.time, 'sleep', lambda delay: calls.append(('sleep', delay)))
+    monkeypatch.setattr(dot.time, 'monotonic', lambda: 0)
+
+    def started():
+        raise RuntimeError('dot started')
+
+    monkeypatch.setattr(dot, 'Dot', started)
+    monkeypatch.setenv('WIN_FAST_DOT_RESTART', '1' if restart else '0')
+    if restart:
+        with pytest.raises(RuntimeError, match='dot started'):
+            dot.run()
+        assert calls.count('create') == 3
+        assert calls.count(('close', 42)) == 2
+        assert calls.count(('sleep', 0.1)) == 2
+    else:
+        dot.run()
+        assert calls == ['create', ('close', 42)]
+    assert 'WIN_FAST_DOT_RESTART' not in dot.os.environ
+
+
+def test_browser_steps_bring_aurum_to_the_front(monkeypatch):
+    from win_fast import actions, uia
+    from win_fast.steps import tool_step
+    assert dot.browser_step(tool_step('mcp__bolt__aurum_open', {'url': 'https://de.wikipedia.org/wiki/Enten'}))
+    assert dot.browser_step(tool_step('mcp__aurum__aurum_read', {'tab': 9}))
+    assert not dot.browser_step(tool_step('mcp__aurum__aurum_fetch', {'urls': ['https://a.at']}))
+    assert not dot.browser_step(tool_step('Write', {'file_path': 'C:/x/Aurum.md'}))
+    shown = []
+    monkeypatch.setattr(uia, '_top_windows', lambda: [(3, 'Claude', 0, 0, 0), (7, 'Enten - Wikipedia - Aurum', 0, 0, 0)])
+    monkeypatch.setattr(uia, 'own_overlay', lambda h: False)
+    monkeypatch.setattr(actions, 'foreground_root', lambda: 3)
+    monkeypatch.setattr(actions, 'present', lambda h, label='': shown.append((h, label)))
+    assert dot.show_browser() == 7 and shown == [(7, 'Aurum')]
+    monkeypatch.setattr(actions, 'foreground_root', lambda: 7)
+    shown.clear()
+    assert dot.show_browser() == 7 and shown == []

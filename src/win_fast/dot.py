@@ -13,7 +13,7 @@ from collections import namedtuple
 from ctypes import wintypes
 from pathlib import Path
 
-from . import overlay, steps, voice
+from . import ambient, overlay, quick, steps, voice
 from .codex_chat import CodexChat
 from .mdtext import GAP, Row, md_rows
 from .steps import THINK, claude_step
@@ -77,6 +77,33 @@ SYSTEM = ('You are in an ongoing chat that the user types into the win-fast desk
           'character; do not guess other names. If you can message other chats (SendMessage), hand work over with '
           'notify_when_idle set to true and continue other work until the notice arrives, instead of checking that '
           'chat again and again. '
+          'Work like a careful person at the screen, decided by the user on 2026-12-02: look first, then act, then '
+          'check. Before a click, know the target from ui_tree or the element list of the last act result. After '
+          'every click, typing, drag or macro, check in the act result (or with wait_for) that the expected change '
+          'really happened: the new window, element, text or value. If it did not, try once more, then another way '
+          '(another element, invoke, the keyboard), and say plainly what failed. Run a macro only after you checked '
+          'that the screen is in the state the macro starts from, and check its result afterwards. Never send an '
+          'action and the check of that action at the same time: wait for the act result, then check. Target '
+          'elements by id or name from ui_tree or the act result; use x,y points from a screenshot only when no '
+          'element exists. Do not take a second screenshot of a screen that did not change. Always act through win-fast with your own drawn '
+          'cursor; it does not move the user\'s mouse. Use "real": true only when nothing else works, for example '
+          'drag and drop between apps. '
+          'Show the user what you do, decided by the user on 2026-12-02: when you look something up on the web, '
+          'open the search or page visibly in the user\'s browser in the foreground (win-fast run with the URL, '
+          'or aurum_open) and keep it in front while you read it; use invisible fetching only for many pages at '
+          'once; prefer aurum_open and aurum_read over aurum_fetch for research the user should follow, and give '
+          'each page a moment in front. Bring every window you work in to the front first, fully on screen, and work where the user can '
+          'see it. '
+          'Leave the desktop clean, decided by the user on 2026-12-02: open apps with act run so they are tracked, '
+          'and when a task used windows, end it with one tidy call: keep only the windows that show the result, in '
+          'a sensible order (for programming the IDE left and the assignment or output right; for a document the '
+          'document alone), and let tidy close the helper windows you opened. Never close windows the user had '
+          'open before. Skip tidy for tasks that opened nothing or where the user only wanted something opened. '
+          'A task message may end with an automatic context block and a current screenshot of the user\'s screen: '
+          'use them to understand what the user means and what they just did, and do not describe them unless '
+          'asked. A message that starts with "Der Nutzer greift ein:" replaces the running plan: follow the new '
+          'words at once. Report only on the current task; do not repeat open points from earlier tasks unless '
+          'the user asks about them. '
           'Never write into the vault yourself. When a task leaves something that belongs in the vault (a decision '
           'of the user, a durable finding, a new state of one of the user\'s projects, or the user asks you to '
           'note or remember something), end your answer with one extra last line in exactly this form: '
@@ -327,8 +354,13 @@ def stream_command(config, resume=None):
     return cmd + ['--append-system-prompt', SYSTEM.format(vault=VAULT)]
 
 
-def user_line(task):
-    message = {'role': 'user', 'content': [{'type': 'text', 'text': task}]}
+def user_line(task, context='', image=None):
+    content = [{'type': 'text', 'text': task}]
+    if context:
+        content.append({'type': 'text', 'text': context})
+    if image:
+        content.append(ambient.image_block(image))
+    message = {'role': 'user', 'content': content}
     return json.dumps({'type': 'user', 'message': message}) + '\n'
 
 
@@ -339,7 +371,8 @@ def replay_text(event):
     if isinstance(content, str):
         return content
     if isinstance(content, list):
-        return ''.join(b.get('text', '') for b in content if isinstance(b, dict) and b.get('type') == 'text')
+        blocks = [b.get('text', '') for b in content if isinstance(b, dict) and b.get('type') == 'text']
+        return ''.join(text for i, text in enumerate(blocks) if i == 0 or not text.startswith('Kontext (automatisch):'))
     return None
 
 
@@ -450,8 +483,12 @@ def _note_writer():
         write_note(NOTES.get())
 
 
-def note(msg):
-    NOTES.put(f'{time.strftime("%Y-%m-%d %H:%M:%S")} {msg}\n')
+def note(msg, sync=False):
+    line = f'{time.strftime("%Y-%m-%d %H:%M:%S")} {msg}\n'
+    if sync:
+        write_note(line)
+    else:
+        NOTES.put(line)
 
 
 threading.Thread(target=_note_writer, daemon=True, name='win-fast-dot-notes').start()
@@ -460,6 +497,14 @@ threading.Thread(target=_note_writer, daemon=True, name='win-fast-dot-notes').st
 def _kill(proc):
     if proc and proc.poll() is None:
         subprocess.run(['taskkill', '/PID', str(proc.pid), '/T', '/F'], capture_output=True, creationflags=NO_WINDOW)
+
+
+def restart_reason(stalled, worker_alive):
+    if not worker_alive:
+        return 'runner worker died'
+    if stalled >= 20:
+        return 'ui thread stalled for 20 s'
+    return ''
 
 
 class _BASIC(ctypes.Structure):
@@ -541,6 +586,39 @@ class Scribe:
             return f'nicht gestartet: {exc}'
 
 
+BROWSER_ICONS = ('web', 'read', 'click', 'type', 'image', 'window')
+
+
+def browser_step(step):
+    return step is not None and step.icon in BROWSER_ICONS and 'Aurum' in step.text
+
+
+def browser_window():
+    from . import uia
+    for handle, title, *_ in uia._top_windows():
+        if title and (title == 'Aurum' or title.endswith(' - Aurum')) and not uia.own_overlay(handle):
+            return handle
+    return 0
+
+
+def show_browser(wait=3.0):
+    from . import actions
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            handle = browser_window()
+            if handle:
+                if actions.foreground_root() != handle:
+                    actions.present(handle, 'Aurum')
+                return handle
+        except Exception as exc:
+            note(f'show browser failed: {exc}')
+            return 0
+        if time.monotonic() >= deadline:
+            return 0
+        time.sleep(0.15)
+
+
 class Engine:
     def __init__(self):
         self.proc = None
@@ -548,6 +626,11 @@ class Engine:
         self.context = 0
         self.compacted = None
         self.replays = False
+        self.ambient = None
+        self.inbox = queue.Queue()
+        self.gate = threading.Lock()
+        self.asking = False
+        self.on_intervention = None
 
     def alive(self):
         return self.proc is not None and self.proc.poll() is None
@@ -592,17 +675,66 @@ class Engine:
         _kill(proc)
 
     def ask(self, task, on_answer, on_working, on_progress=None, on_step=None):
+        with self.gate:
+            self.asking = True
+        try:
+            reply = self._ask(task, on_answer, on_working, on_progress, on_step)
+        finally:
+            with self.gate:
+                self.asking = False
+        waiting = []
+        while not self.inbox.empty():
+            waiting.append(self.inbox.get_nowait())
+        for incoming in waiting:
+            if self.on_intervention:
+                self.on_intervention(incoming)
+        return None if waiting else reply
+
+    def intervene(self, task):
+        with self.gate:
+            if not self.asking:
+                return False
+            self.inbox.put(task)
+            self.events.put({'type': 'bibble_intervention'})
+            return True
+
+    def _send(self, task):
+        context, image = self.ambient.snapshot() if self.ambient and not task.startswith('/') else ('', None)
+        self.proc.stdin.write(user_line(task, context, image))
+        self.proc.stdin.flush()
+
+    def _ask(self, task, on_answer, on_working, on_progress, on_step):
         proc, events = self.proc, self.events
         try:
-            proc.stdin.write(user_line(task))
-            proc.stdin.flush()
+            self._send(task)
         except (OSError, ValueError, AttributeError):
             return None
         deadline = time.monotonic() + TIMEOUT
         acted = answered = mine = False
         pending = None
         pending_t = 0.0
+        current_task = task
         while True:
+            try:
+                incoming = self.inbox.get_nowait()
+            except queue.Empty:
+                incoming = None
+            if incoming is not None:
+                task = f'Der Nutzer greift ein: {incoming} (vorherige Aufgabe: {current_task})'
+                current_task = incoming
+                if self.on_intervention:
+                    self.on_intervention(incoming)
+                try:
+                    proc.stdin.write(json.dumps({'type': 'control_request', 'request_id': str(time.monotonic_ns()),
+                                                 'request': {'subtype': 'interrupt'}}) + '\n')
+                    proc.stdin.flush()
+                    self._send(task)
+                except (OSError, ValueError, AttributeError):
+                    return None
+                deadline = time.monotonic() + TIMEOUT
+                acted = answered = mine = False
+                self.replays = True
+                pending = None
             try:
                 event = events.get(timeout=0.15)
             except queue.Empty:
@@ -634,7 +766,11 @@ class Engine:
                 if self.replays:
                     continue
             if kind == 'result':
-                return result_of(event)
+                with self.gate:
+                    if not self.inbox.empty():
+                        continue
+                    self.asking = False
+                    return result_of(event)
             if kind not in ('assistant', 'user'):
                 continue
             if on_step and (step := claude_step(event)):
@@ -656,8 +792,20 @@ class Engine:
                     on_working()
 
 
+class QuickContext:
+    def __init__(self, context):
+        self.context = context
+        self.notes = []
+
+    def snapshot(self):
+        text, image = self.context.snapshot() if self.context else ('', None)
+        if self.notes:
+            text = '\n\n'.join(filter(None, (text, 'Zuletzt lokal ausgeführt (Schnell):\n' + '\n'.join(self.notes))))
+        return text, image
+
+
 class Runner:
-    def __init__(self, on_change):
+    def __init__(self, on_change, context=None):
         self.tasks = queue.Queue()
         self.jobs = {}
         self.chats = {}
@@ -671,14 +819,21 @@ class Runner:
         self.busy = False
         self.cancelled = False
         self.on_change = on_change
+        self.quick_active = False
+        self.quick_done = threading.Event()
+        self.quick_result = None
+        self.quick_context = QuickContext(context)
         self.engine = Engine()
+        self.engine.ambient = self.quick_context
+        self.codex.ambient = self.quick_context
         self.scribe = Scribe()
         self.memo = ''
         self.session, self.session_t = load_session()
         self.last_task = time.monotonic()
         self.restarted = True
         self.compact_retry = 0.0
-        threading.Thread(target=self._loop, daemon=True, name='win-fast-dot-runner').start()
+        self.worker = threading.Thread(target=self._loop, daemon=True, name='win-fast-dot-runner')
+        self.worker.start()
 
     @property
     def job(self):
@@ -717,9 +872,49 @@ class Runner:
     def submit(self, task):
         self.last_task = time.monotonic()
         self._queue_message(task, self.provider)
+        if (not getattr(self, 'busy', False) and self.running_provider is None and self.tasks.empty()
+                and os.environ.get('WIN_FAST_DOT_QUICK') != '0' and quick.plan(task) is not None):
+            self.busy = self.quick_active = True
+            self.running_provider = self.provider
+            self.cancelled = False
+            self.started = time.monotonic()
+            self.quick_done.clear()
+            self.quick_result = None
+            self.tasks.put(('quick', task, self.provider))
+            threading.Thread(target=self._quick, args=(task, self.provider), daemon=True,
+                             name='win-fast-dot-quick').start()
+            return
+        if self.provider == self.running_provider == 'Claude' and getattr(self, 'busy', False):
+            if not getattr(self, 'quick_active', False) and self.engine.intervene(task):
+                self.on_change()
+                return
         if self.running_provider != self.provider:
             self._set(task, 'working', provider=self.provider)
         self.tasks.put(('task', task, self.provider))
+
+    def _quick(self, task, provider):
+        try:
+            self._take_message(task, provider)
+            self._set(task, 'working', provider=provider)
+            self._step(task, 'Schnell', quick.describe(quick.plan(task)))
+            if self.cancelled or self.closing:
+                return
+            reply = quick.run(task, lambda step: self._step(task, 'Schnell', step))
+            if reply is not None and reply[0]:
+                self.quick_result = reply
+                ok, answer, step = reply
+                if self.live is None or self.live.step != step:
+                    self._step(task, 'Schnell', step)
+                self.quick_context.notes = (self.quick_context.notes + [steps.short(f'{task}: {answer}', 240)])[-5:]
+                log(task, 'done', answer, self.codex.directory if provider == 'Codex' else HOME)
+                self._set(task, 'done', answer, provider=provider)
+            elif reply is not None and 'Abgebrochen bei' in reply[1]:
+                self.quick_context.notes = (self.quick_context.notes
+                                            + [steps.short(f'{task}: teilweise erledigt: {reply[1]}', 240)])[-5:]
+        except Exception as exc:
+            note(f'quick failed: {exc}')
+        finally:
+            self.quick_done.set()
 
     def new_chat(self):
         self.tasks.put(('new', None, self.provider))
@@ -727,6 +922,8 @@ class Runner:
     def cancel(self):
         if self.busy and self.running_provider == self.provider:
             self.cancelled = True
+            if getattr(self, 'quick_active', False):
+                return
             proc = self.codex.proc if self.provider == 'Codex' else self.engine.proc
             _kill(proc)
 
@@ -761,7 +958,11 @@ class Runner:
             self.on_change()
 
     def _step(self, task, provider, step):
-        if not (self.cancelled or self.closing) and self.running_provider == provider:
+        if not (self.cancelled or self.closing) and (self.running_provider == provider or
+                provider == 'Schnell' and getattr(self, 'quick_active', False)):
+            if browser_step(step) and time.monotonic() - getattr(self, 'browser_t', 0.0) > 1.5:
+                self.browser_t = time.monotonic()
+                threading.Thread(target=show_browser, daemon=True, name='win-fast-dot-browser').start()
             live = self.live
             if step == THINK and live and live.step.image is not None:
                 return
@@ -805,6 +1006,17 @@ class Runner:
                 continue
             if self.closing:
                 return
+            if kind == 'quick':
+                while not self.quick_done.wait(0.1):
+                    if self.closing:
+                        return
+                self.quick_active = False
+                if self.quick_result is not None or self.cancelled:
+                    if self.cancelled:
+                        self._set(task, 'error', 'stopped', provider=provider)
+                    self.busy = False
+                    self.running_provider = self.current = None
+                    continue
             self.running_provider = provider
             if kind == 'new' and provider == 'Codex':
                 try:
@@ -826,7 +1038,8 @@ class Runner:
                 continue
             self.cancelled = False
             self.started = time.monotonic()
-            self._take_message(task, provider)
+            if kind != 'quick':
+                self._take_message(task, provider)
             self._set(task, 'working')
             self.busy = True
             if provider == 'Codex':
@@ -844,6 +1057,7 @@ class Runner:
                     ok, result = False, f'Codex: {exc}'
             else:
                 ok, result = self._run(task)
+                task = self.current['task']
             self.busy = False
             if self.cancelled:
                 ok, result = False, 'stopped'
@@ -880,6 +1094,14 @@ class Runner:
         def step(info):
             self._step(task, 'Claude', info)
 
+        def intervene(incoming):
+            nonlocal task
+            self._set(task, 'done', 'Durch neue Nachricht unterbrochen.')
+            task = incoming
+            self._take_message(task, 'Claude')
+            self._set(task, 'working')
+
+        self.engine.on_intervention = intervene
         reply = self.engine.ask(task, answer, working, progress, step)
         if reply is None and not self.cancelled and self._fresh():
             note('engine lost before the task started, resuming the session')
@@ -975,6 +1197,8 @@ class Surface:
 class Dot:
     def __init__(self):
         from PIL import ImageFont
+        if os.environ.get('WIN_FAST_DOT_QUICK') != '0':
+            quick.warm()
         self.u32, self.g32, self.k32 = _api()
         _extend(self.u32, self.k32)
         try:
@@ -1067,7 +1291,10 @@ class Dot:
         self.strip = StepStrip(self.u32, self.g32, self.k32, self.s)
         self.status_file = StatusFile(status_path())
         steps.RESOLVE = window_title
-        self.runner = Runner(self._changed)
+        self.ambient = ambient.Ambient() if ambient.enabled() else None
+        if self.ambient:
+            self.ambient.start()
+        self.runner = Runner(self._changed, self.ambient)
 
     def _window(self):
         u32 = self.u32
@@ -1096,12 +1323,44 @@ class Dot:
 
     def _watch(self):
         stalled = False
+        watched = 0.0
+        last = time.monotonic()
         while True:
             time.sleep(1.0)
-            late = time.monotonic() - self.frame_t > 3.0
+            now = time.monotonic()
+            gap, last = now - last, now
+            late = now - self.frame_t > 3.0
             if late and not stalled:
                 note(f'ui thread stalled in {self.where or "tick"}')
             stalled = late
+            watched = watched + min(gap, 1.5) if late else 0.0
+            runner = getattr(self, 'runner', None)
+            reason = restart_reason(watched, runner.worker.is_alive() if runner else True)
+            if reason and not (runner and runner.closing):
+                self._restart(reason)
+
+    def _restart(self, reason):
+        note(f'self restart: {reason}', sync=True)
+        environment = dict(os.environ, WIN_FAST_DOT_RESTART='1')
+        executable = Path(sys.executable).with_name('pythonw.exe')
+        if not executable.exists():
+            executable = Path(sys.executable)
+        try:
+            subprocess.Popen([str(executable), '-m', 'win_fast.dot'], env=environment,
+                             cwd=Path(__file__).resolve().parents[2], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             creationflags=NO_WINDOW | subprocess.DETACHED_PROCESS)
+        except OSError as exc:
+            note(f'self restart failed: {exc}')
+            return
+        runner = getattr(self, 'runner', None)
+        for proc in (runner.engine.proc, runner.codex.proc) if runner else ():
+            try:
+                if proc and proc.poll() is None:
+                    proc.kill()
+            except OSError:
+                pass
+        os._exit(1)
 
     def _changed(self):
         self.changed = True
@@ -1613,6 +1872,9 @@ class Dot:
         if self.alpha <= 0 and self.visible:
             u.ShowWindow(self.hwnd, 0)
             self.visible = False
+        live = self.runner.live
+        if live and live.provider == 'Schnell' and not self.runner.quick_active and now - live.t > 1:
+            self.runner.live = None
         stepping = self.strip.frame(now, self.runner.live, self.status_file.read(), not self.blocked, (pt.x, pt.y))
         if (moving or self.p != self.target or fading or bubbling or scaling or shaking or scrolling or near > 0
                 or stepping or (spinning and self.p > 0)):
@@ -2004,9 +2266,15 @@ class Dot:
 def run():
     u32, _, k32 = _api()
     _extend(u32, k32)
-    mutex = k32.CreateMutexW(None, False, 'Local\\win-fast-dot')
-    if ctypes.get_last_error() == 183:
-        return
+    deadline = time.monotonic() + (5 if os.environ.pop('WIN_FAST_DOT_RESTART', '') == '1' else 0)
+    while True:
+        mutex = k32.CreateMutexW(None, False, 'Local\\win-fast-dot')
+        if ctypes.get_last_error() != 183:
+            break
+        k32.CloseHandle(mutex)
+        if time.monotonic() >= deadline:
+            return
+        time.sleep(0.1)
     dot = Dot()
     msg = wintypes.MSG()
     winmm = ctypes.WinDLL('winmm')
@@ -2033,6 +2301,8 @@ def run():
         if fine:
             winmm.timeEndPeriod(1)
         dot.runner.shutdown()
+        if dot.ambient:
+            dot.ambient.stop()
 
 
 def stop():

@@ -5,7 +5,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.utilities.types import Image
 from mcp.types import ToolAnnotations
 
-from . import actions, cursor, macros, overlay, uia
+from . import actions, cursor, layout, macros, overlay, uia
 from .uia import UIError
 
 INSTRUCTIONS = """Fast Windows desktop control. Work in as few calls as possible:
@@ -240,7 +240,7 @@ def _parametrize(steps, params):
 def act(steps: list[dict], window: str = 'focused', tree_after: bool = True,
         record_as: str = '', params: dict[str, str] | None = None, screenshot_on_fail: bool = True):
     """Run many steps in ONE call, stopping at the first failure (steps with "optional": true are skipped instead). Steps:
-{"click"|"dclick"|"rclick": target} (the user's mouse pointer returns to where it was; add "stay": true to leave it on the target, e.g. for hover menus), {"drag": target, "to": target} (press at the first, move, release at the second: sliders, moving or resizing things, drag and drop, selecting; pointer returns too), {"path": [[x,y],[x,y],...], "step": 6} (freehand line in ONE stroke: press at the first point, move through all points, release at the last; "smooth": true turns a few points into a curve, "closed": true returns to the start; use it to draw or trace shapes, never a chain of drag steps), {"invoke": target} (no mouse), {"expand": target} (open a dropdown/split button without triggering it), {"type": "text", "into": target, "clear": true},
+{"click"|"dclick"|"rclick": target} (clicks use the agent's own drawn cursor without moving the user's mouse; "real": true forces the real mouse, restored afterwards unless "stay": true), {"drag": target, "to": target} (real mouse drag and drop, restored afterwards unless "stay": true; "background": true uses window messages without moving the user's mouse), {"path": [[x,y],[x,y],...], "step": 6} (freehand line in ONE stroke: press at the first point, move through all points, release at the last; "smooth": true turns a few points into a curve, "closed": true returns to the start; "background": true uses window messages; use it to draw or trace shapes, never a chain of drag steps), {"invoke": target} (UIA patterns with message-click fallback; "real": true forces the real mouse), {"expand": target} (open a dropdown/split button without triggering it), {"type": "text", "into": target, "clear": true},
 {"key": "ctrl+s"}, {"wait_for": {"name": "...", "type": "Button", "timeout": 5, "window": "..."}} (use this to wait for loading), {"sleep": 0.5} (short animations only), {"focus": "title"},
 {"run": "notepad", "args": "..."} (app, file or URI; afterwards window "$new" means the window it opened).
 {"set": value, "into": target} (text, bool or number via UIA without focus, keyboard or mouse; prefer over type).
@@ -263,7 +263,7 @@ def act_resume(fix: list[dict] | None = None, tree_after: bool = True, screensho
 
 @mcp.tool(structured_output=False)
 def invoke(target: int | dict | list[dict]) -> str:
-    """Activate an element without the mouse (Invoke/Toggle/Select/Expand, falls back to a click). target: id or selector."""
+    """Activate an element with the agent's own drawn cursor without moving the user's mouse (UIA patterns, then window messages). target: id or selector; use act with "real": true to force the real mouse."""
     def run():
         actions.check_target(target, allow_point=False)
         return 'ok ' + actions.invoke(target)
@@ -279,9 +279,16 @@ def wait_for(name: str = '', type: str = '', window: str = 'focused', timeout: f
 
 
 @mcp.tool(structured_output=False)
-def focus_window(title: str) -> str:
-    """Restore and focus a title substring, decimal/hex window handle or "pid:N"."""
+def focus_window(title: str = '', window: str = '') -> str:
+    """Restore and focus a title substring, decimal/hex window handle or "pid:N" (title or window)."""
+    title = title or window
     return ui(f'Wechsle zu {_window_name(title) or "Fenster"}', uia.focus_window, title)
+
+
+@mcp.tool(structured_output=False)
+def tidy(keep: list[str], close_opened: bool = True) -> str:
+    """End of a task: close the windows that act "run" opened during the last 20 minutes and that are not in keep (never windows the user had open; a window that asks to save stays open), then arrange the keep windows: one is maximized, two side by side, three as one left and two stacked right, more in a grid. keep: the windows that show the result, in order left to right (title substring, hwnd or "pid:N"); [] only closes."""
+    return ui('Räume auf', layout.tidy, keep, close_opened)
 
 
 @mcp.tool(annotations=RO, structured_output=False)

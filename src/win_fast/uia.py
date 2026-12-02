@@ -236,7 +236,8 @@ def on_screen(handle):
 def own_overlay(handle):
     buf = ctypes.create_unicode_buffer(256)
     ctypes.windll.user32.GetClassNameW(wintypes.HWND(handle), buf, len(buf))
-    return buf.value in {'winfast_dot', 'winfast_cursor', 'winfast_notice', 'winfast_island', 'winfast_steps'}
+    return buf.value in {'winfast_dot', 'winfast_cursor', 'winfast_notice', 'winfast_island', 'winfast_steps',
+                         'winfast_mark'}
 
 
 def focused_handle():
@@ -389,7 +390,7 @@ def _cache():
     return cache
 
 
-def _elements(root, deep=False, limit=6000, budget=None, hidden=False):
+def _elements(root, deep=False, limit=6000, budget=None, hidden=False, strict=False):
     client = _client()
     cache = _cache()
     true = client.CreateTrueCondition()
@@ -402,12 +403,16 @@ def _elements(root, deep=False, limit=6000, budget=None, hidden=False):
     stop_at = time.monotonic() + budget if budget else None
     while level and n < limit:
         if stop_at and time.monotonic() > stop_at:
+            if strict:
+                raise UIError('element scan timed out')
             break
         nxt = []
         for el, seq in level:
             try:
                 arr = el.FindAllBuildCache(2, true, cache)
             except Exception:
+                if strict:
+                    raise UIError('element scan is incomplete')
                 continue
             for i in range(arr.Length):
                 if n >= limit:
@@ -419,10 +424,14 @@ def _elements(root, deep=False, limit=6000, budget=None, hidden=False):
                     kind = names.get(int(ch.GetCachedPropertyValue(PROPS['type'])), '').removesuffix('Control')
                     offscreen = bool(ch.GetCachedPropertyValue(PROPS['offscreen']))
                 except Exception:
+                    if strict:
+                        raise UIError('element scan is incomplete')
                     continue
                 if (hidden or not offscreen) and (deep or kind not in SKIP_INTO):
                     nxt.append((ch, n))
         level = nxt
+    if strict and n >= limit:
+        raise UIError('element scan reached its limit')
 
 def is_interactive(kind, pats, readonly):
     return (kind == 'Document' and not readonly or kind in INTERACTIVE
@@ -471,11 +480,11 @@ def outline_lines(recs, min_count=3, limit=40, top=None):
     return lines
 
 
-def scan(root, interactive_only=True, deep=False, budget=None, hidden=False, window=None):
+def scan(root, interactive_only=True, deep=False, budget=None, hidden=False, window=None, strict=False):
     a = auto()
     handle, title = window if window is not None else (root.NativeWindowHandle, root.Name)
     out, parents, twins = [], {}, {}
-    for seq, (el, parent_seq) in enumerate(_elements(root, deep, budget=budget, hidden=hidden)):
+    for seq, (el, parent_seq) in enumerate(_elements(root, deep, budget=budget, hidden=hidden, strict=strict)):
         parents[seq] = parents.get(parent_seq)
         try:
             get = el.GetCachedPropertyValue
@@ -506,6 +515,8 @@ def scan(root, interactive_only=True, deep=False, budget=None, hidden=False, win
             parents[seq] = rec
             out.append(rec)
         except Exception:
+            if strict:
+                raise UIError('element scan is incomplete')
             continue
     top = parents.get(0)
     return root, [r for r in out if r.interactive and not noise(r, top)] if interactive_only else out

@@ -728,30 +728,28 @@ def test_scroll_pattern_directions_and_view(monkeypatch):
         actions.scroll(1, 'view')
 
 
-@pytest.mark.parametrize('by,amount,flags,delta', [
-    ('down', 2, 0x0800, -720), ('up', 1, 0x0800, 360),
-    ('left', 1, 0x1000, -360), ('right', 1, 0x1000, 360),
-    ('top', 1, 0x0800, 7200), ('bottom', 1, 0x0800, -7200),
+@pytest.mark.parametrize('by,amount,msg,delta', [
+    ('down', 2, 0x020A, -720), ('up', 1, 0x020A, 360),
+    ('left', 1, 0x020E, -360), ('right', 1, 0x020E, 360),
+    ('top', 1, 0x020A, 7200), ('bottom', 1, 0x020A, -7200),
 ])
-def test_scroll_wheel_and_pointer_restore(monkeypatch, by, amount, flags, delta):
-    import ctypes
+def test_scroll_wheel_without_real_pointer(monkeypatch, by, amount, msg, delta):
     pattern_environment(monkeypatch, PatternControl())
+    monkeypatch.setattr(actions, 'keep_foreground', lambda fn: fn())
     moved, sent = [], []
-    monkeypatch.setattr(actions, 'pointer', lambda: (3, 4))
     monkeypatch.setattr(actions, 'set_pointer', moved.append)
     monkeypatch.setattr(uia, 'point_for', lambda target: (10, 20))
-    monkeypatch.setattr(actions, '_send', lambda inputs: sent.extend(inputs))
-    monkeypatch.setattr(actions.time, 'sleep', lambda s: None)
-    assert actions.scroll(1, by, amount) == 'wheel'
-    assert moved == [(10, 20), (3, 4)]
-    assert sent[0].u.mi.dwFlags == flags and ctypes.c_int32(sent[0].u.mi.mouseData).value == delta
-    moved.clear()
-    def fail(inputs):
+    monkeypatch.setattr(actions, 'window_at', lambda x, y, activate: 42)
+    monkeypatch.setattr(actions, 'mouse_message', lambda *args, **kw: sent.append((args, kw)))
+    assert actions.scroll(1, by, amount) == 'wheel via message'
+    assert moved == []
+    assert sent == [((42, msg, (delta & 0xFFFF) << 16, 10, 20), {'client': False})]
+    def fail(*args, **kw):
         raise UIError('blocked')
-    monkeypatch.setattr(actions, '_send', fail)
+    monkeypatch.setattr(actions, 'mouse_message', fail)
     with pytest.raises(UIError, match='blocked'):
         actions.scroll([10, 20], by, amount)
-    assert moved == [(10, 20), (3, 4)]
+    assert moved == []
 
 
 def test_set_scroll_recording_dispatch_and_progress(monkeypatch):

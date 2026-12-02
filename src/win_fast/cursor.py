@@ -281,13 +281,116 @@ class Ghost:
                                      ctypes.byref(src), 0, ctypes.byref(blend), 2)
 
 
+MARK_IN = 0.12
+MARK_OUT = 0.45
+FONT = os.path.join(os.environ.get('WINDIR', r'C:\Windows'), 'Fonts', 'seguisb.ttf')
+
+
+def mark_alpha(elapsed, hold):
+    if elapsed < 0:
+        return 0.0
+    if elapsed < MARK_IN:
+        return elapsed / MARK_IN
+    if elapsed < MARK_IN + hold:
+        return 1.0
+    return max(0.0, 1.0 - (elapsed - MARK_IN - hold) / MARK_OUT)
+
+
+class Mark:
+    def __init__(self, u32, g32, k32, s):
+        self.u32, self.g32, self.s = u32, g32, s
+        self.t0 = None
+        self.hold = 0.0
+        self.size = (0, 0)
+        self.pos = (0, 0)
+        self.mem = self.bmp = None
+        hinst = k32.GetModuleHandleW(None)
+        defproc = ctypes.cast(u32.DefWindowProcW, ctypes.c_void_p).value
+        wc = WNDCLASSEXW(ctypes.sizeof(WNDCLASSEXW), 0, defproc, 0, 0, hinst, None, None, None, None,
+                         'winfast_mark', None)
+        u32.RegisterClassExW(ctypes.byref(wc))
+        ex = 0x80000 | 0x8 | 0x80 | 0x08000000 | 0x20
+        self.hwnd = u32.CreateWindowExW(ex, 'winfast_mark', 'win-fast mark', 0x80000000, 0, 0, 1, 1,
+                                        None, None, hinst, None)
+        try:
+            u32.SetWindowDisplayAffinity(self.hwnd, 0x11)
+        except Exception:
+            pass
+
+    def show(self, rect, label, hold):
+        from PIL import Image, ImageDraw, ImageFont
+        s = self.s
+        pad = round(6 * s)
+        left, top, right, bottom = (round(v) for v in rect)
+        tag = round(22 * s) if label else 0
+        x0, y0 = left - pad, top - pad - tag
+        w, h = max(1, right - left + 2 * pad), max(1, bottom - top + 2 * pad + tag)
+        img = Image.new('RGBA', (w, h), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+        box = [pad // 2, tag + pad // 2, w - 1 - pad // 2, h - 1 - pad // 2]
+        radius = round(8 * s)
+        d.rounded_rectangle(box, radius=radius, outline=(255, 255, 255, 70), width=max(3, round(5 * s)))
+        d.rounded_rectangle(box, radius=radius, outline=(255, 255, 255, 240), width=max(2, round(2 * s)))
+        inner = [box[0] + round(2 * s), box[1] + round(2 * s), box[2] - round(2 * s), box[3] - round(2 * s)]
+        d.rounded_rectangle(inner, radius=max(1, radius - 2), outline=(10, 10, 12, 150), width=max(1, round(s)))
+        if label:
+            try:
+                font = ImageFont.truetype(FONT, round(12 * s))
+            except OSError:
+                font = ImageFont.load_default()
+            tw = d.textlength(label, font=font)
+            pw, ph = round(tw + 16 * s), round(19 * s)
+            d.rounded_rectangle([box[0], 0, box[0] + pw, ph], radius=ph // 2, fill=(10, 10, 12, 235),
+                                outline=(255, 255, 255, 60), width=1)
+            d.text((box[0] + pw / 2, ph / 2), label, font=font, fill=(255, 255, 255, 245), anchor='mm')
+        r_, g_, b_, a_ = img.split()
+        from PIL import ImageChops
+        r_, g_, b_ = (ImageChops.multiply(ch, a_) for ch in (r_, g_, b_))
+        data = Image.merge('RGBA', (b_, g_, r_, a_)).tobytes()
+        if self.mem is None:
+            hdc = self.u32.GetDC(None)
+            self.mem = self.g32.CreateCompatibleDC(hdc)
+            self.u32.ReleaseDC(None, hdc)
+        bmi = BITMAPINFOHEADER(ctypes.sizeof(BITMAPINFOHEADER), w, -h, 1, 32, 0, 0, 0, 0, 0, 0)
+        bits = ctypes.c_void_p()
+        bmp = self.g32.CreateDIBSection(self.mem, ctypes.byref(bmi), 0, ctypes.byref(bits), None, 0)
+        self.g32.SelectObject(self.mem, bmp)
+        if self.bmp:
+            self.g32.DeleteObject(self.bmp)
+        self.bmp = bmp
+        ctypes.memmove(bits, data, len(data))
+        self.size, self.pos = (w, h), (x0, y0)
+        self.t0, self.hold = time.monotonic(), hold
+        self.u32.SetWindowPos(self.hwnd, wintypes.HWND(-1), x0, y0, w, h, 0x0010 | 0x0040)
+        self.alpha = -1.0
+
+    def step(self):
+        if self.t0 is None:
+            return False
+        a = mark_alpha(time.monotonic() - self.t0, self.hold)
+        if a <= 0 and time.monotonic() - self.t0 > MARK_IN:
+            self.t0 = None
+            self.u32.ShowWindow(self.hwnd, 0)
+            return False
+        if abs(a - self.alpha) > 0.004:
+            self.alpha = a
+            pos = wintypes.POINT(*self.pos)
+            size = wintypes.SIZE(*self.size)
+            src = wintypes.POINT(0, 0)
+            blend = BLENDFUNCTION(0, 0, max(0, min(255, round(255 * a))), 1)
+            self.u32.UpdateLayeredWindow(self.hwnd, None, ctypes.byref(pos), ctypes.byref(size), self.mem,
+                                         ctypes.byref(src), 0, ctypes.byref(blend), 2)
+        return True
+
+
 def _run():
     ghost = Ghost()
+    marker = Mark(ghost.u32, ghost.g32, ghost.k32, ghost.s)
     _ready.set()
     msg = wintypes.MSG()
     next_frame = time.monotonic()
     while True:
-        busy = ghost.phase != 'hidden'
+        busy = ghost.phase != 'hidden' or marker.t0 is not None
         wait = max(0.0, next_frame - time.monotonic()) if busy else 0.25
         try:
             kind, val = _q.get(timeout=wait) if wait > 0 else _q.get_nowait()
@@ -298,6 +401,11 @@ def _run():
                     ghost.follow(*val)
                 elif kind == 'pulse':
                     ghost.pulse()
+                elif kind == 'mark':
+                    try:
+                        marker.show(*val)
+                    except Exception:
+                        pass
                 elif kind == 'hide':
                     ghost.hide_at = time.monotonic() + val
                 elif kind == 'clear':
@@ -315,6 +423,10 @@ def _run():
         next_frame = max(next_frame + 1 / 60, now)
         try:
             ghost.step()
+        except Exception:
+            pass
+        try:
+            marker.step()
         except Exception:
             pass
 
@@ -374,3 +486,16 @@ def clear():
         _gone_at[0] = 0.0
         _q.put(('clear', None))
         _cleared.wait(0.3)
+
+
+def mark(rect, label='', hold=0.6):
+    if not ENABLED or not rect:
+        return
+    left, top, right, bottom = rect
+    if right - left < 4 or bottom - top < 4:
+        return
+    try:
+        _start()
+        _q.put(('mark', ((left, top, right, bottom), label, hold)))
+    except Exception:
+        pass
