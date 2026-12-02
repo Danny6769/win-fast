@@ -5,192 +5,162 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Bibble Download</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=VT323&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
 <style>
-/* VOICE everyday product page, calm and exact
-   IDEA the Windows desktop at night with Bibble working on it
-   PICTURE a drawn desktop: notch at the top showing a live step, drawn cursor clicking a framed key, two windows side by side, the dot bottom right
-   COLOUR night desktop ground, white UI, Bibble green as accent, red only for an error step
-   TYPE Sora + Inter
-   LAYOUT desktop picture full width under a short title row with the download button; then setup steps, features, prompts */
-:root{color-scheme:light dark;--bg:light-dark(#f4f6f8,#0b0d12);--ink:light-dark(#0b0d12,#eef1f5);--soft:light-dark(#5a6270,#9aa3b2);--card:light-dark(#ffffff,#141820);--line:light-dark(#dfe3e8,#252b36);--green:#30d158;--red:#ff453a;--desk:#0e1320}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+/* VOICE a machine you trust: calm, exact, a little nostalgic
+   IDEA a phosphor CRT terminal that boots the Bibble setup
+   PICTURE the boot log of the real setup steps, an ascii Bibble dot and the fast-lane timing panel
+   COLOUR black glass, phosphor green #00ff41, highlight #9bffb0, amber #ffb000 for notes, red #ff3b3b for errors
+   TYPE VT323 for display, IBM Plex Mono for text
+   LAYOUT monitor bezel fills the page; screen: status bar, logo+log left, ascii+panel right; sections below as screen pages; F-key bar */
+:root{color-scheme:dark;--g:#00ff41;--hi:#9bffb0;--dim:#0f7a2c;--panel:#0a3d1a;--amber:#ffb000;--red:#ff3b3b;--glass:#050805;--case:#2a2925}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0}
-body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
-h1,h2,h3{font-family:Sora,Inter,sans-serif;line-height:1.08;letter-spacing:-.02em;margin:0;text-wrap:balance}
-h1{font-size:clamp(34px,5vw,52px)}
-h2{font-size:clamp(24px,3vw,32px);margin-bottom:18px}
-h3{font-size:18px;margin-bottom:6px}
-p{margin:0 0 12px;max-width:68ch}
+body{background:var(--case);color:var(--g);font:16px/1.5 "IBM Plex Mono",Consolas,monospace;overflow-x:clip}
 a{color:inherit}
-.band{padding-block:clamp(28px,4vw,56px);padding-inline:max(5vw,16px)}
-.wrap{max-width:1240px;margin:0 auto}
-.top{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:20px 32px;align-items:end;margin-bottom:24px}
-.lead{color:var(--soft);font-size:17px;margin-top:10px}
-.get{display:flex;flex-direction:column;gap:8px;align-items:flex-start}
-.btn{display:inline-flex;align-items:center;gap:10px;min-height:52px;padding:0 24px;border-radius:14px;background:var(--green);color:#04210d;font-weight:600;font-size:17px;text-decoration:none;box-shadow:0 2px 0 rgba(0,0,0,.18)}
-.btn:hover{filter:brightness(1.06)}
-.btn:focus-visible,.copy:focus-visible{outline:3px solid var(--ink);outline-offset:3px}
-.meta{font-size:13px;color:var(--soft);white-space:nowrap}
-.fig{position:relative;border-radius:18px;overflow:hidden;background:var(--desk);aspect-ratio:16/8.4;min-height:260px;box-shadow:0 1px 0 var(--line)}
-.fig svg{position:absolute;inset:0;width:100%;height:100%}
-.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(15em,1fr));gap:14px;counter-reset:s;padding:0;margin:0;list-style:none}
-.steps li{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
-.steps b{display:block;margin-bottom:4px}
-.steps span{color:var(--soft);font-size:15px}
-.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:32px}
-.feat{display:grid;gap:12px;padding:0;margin:0;list-style:none}
-.feat li{display:grid;grid-template-columns:14px minmax(0,1fr);gap:12px;align-items:baseline}
-.feat li::before{content:"";width:10px;height:10px;border-radius:50%;background:var(--green);transform:translateY(-1px)}
-.req{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px}
-.req dt{font-weight:600}
-.req dd{margin:0 0 10px;color:var(--soft)}
-.prompts{display:grid;gap:14px}
-.pr{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
-.pr header{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line)}
-.copy{min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:transparent;color:var(--ink);font:600 14px Inter,sans-serif;cursor:pointer}
-.copy:hover{border-color:var(--green)}
-pre{margin:0;padding:14px 16px;overflow-x:auto;font:13.5px/1.55 ui-monospace,Consolas,monospace;white-space:pre-wrap}
-code{overflow-wrap:anywhere}
-.hash{font:13px ui-monospace,Consolas,monospace;overflow-wrap:anywhere;color:var(--soft)}
-footer{color:var(--soft);font-size:14px;border-top:1px solid var(--line)}
-@media(max-width:760px){.top{grid-template-columns:minmax(0,1fr)}.two{grid-template-columns:minmax(0,1fr)}.fig{aspect-ratio:4/3.4}}
-@media(prefers-reduced-motion:reduce){.pulse{animation:none!important}}
-@keyframes pulse{0%{r:10;opacity:.9}100%{r:34;opacity:0}}
-.pulse{animation:pulse 1.6s ease-out infinite}
+pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.room{padding:clamp(8px,3vw,36px)}
+.bezel{background:#1a1915;border-radius:clamp(18px,3vw,34px);padding:clamp(10px,3vw,34px);box-shadow:inset 0 0 0 2px #3a3833,0 18px 40px rgba(0,0,0,.35);max-width:1320px;margin:0 auto}
+.screen{position:relative;background:radial-gradient(ellipse at 50% 40%,#0c1d0f 0%,var(--glass) 78%);border-radius:clamp(10px,2vw,18px);padding:clamp(14px,3vw,34px);text-shadow:0 0 4px rgba(0,255,65,.55);overflow:hidden}
+.screen::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(0deg,rgba(0,0,0,.22) 0 1px,transparent 1px 3px);pointer-events:none}
+.bar{display:flex;justify-content:space-between;gap:6px 16px;flex-wrap:wrap;background:var(--g);color:var(--glass);text-shadow:none;padding:2px 10px;font-weight:600}
+.grid{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:clamp(18px,3vw,36px);margin-top:22px}
+h1{font:clamp(76px,13vw,168px)/.82 VT323,monospace;letter-spacing:.02em;margin:0;color:var(--hi)}
+h2{font:clamp(28px,3.4vw,36px)/1 VT323,monospace;margin:0 0 12px;color:var(--hi)}
+.tag{font-size:clamp(17px,2vw,22px);margin:14px 0 18px}
+.log{margin:0 0 20px;padding:0;list-style:none}
+.log li{white-space:pre-wrap}
+.ok{color:var(--hi)}
+.note{color:var(--amber)}
+.box{border:1px solid var(--dim);padding:12px 14px 10px;margin:8px 0 20px}
+.box h3{font:inherit;font-weight:600;margin:-24px 0 6px;background:var(--glass);display:inline-block;padding:0 6px}
+.box ul{margin:0;padding:0;list-style:none}
+.box li::before{content:"* "}
+.cmd{font-size:clamp(16px,2vw,21px);margin:6px 0 16px}
+.cmd span{animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.btns{display:flex;gap:14px;flex-wrap:wrap}
+.btns a{display:inline-flex;align-items:center;padding:2px 14px;text-decoration:none;font:24px VT323,monospace;border:1px solid var(--g);min-height:44px}
+.btns a.main{background:var(--g);color:var(--glass);text-shadow:none}
+.btns a:hover{background:var(--panel)}
+.btns a.main:hover{background:var(--hi)}
+a:focus-visible,button:focus-visible{outline:2px solid var(--hi);outline-offset:3px}
+.ascii{font:clamp(8px,1vw,13px)/1.05 "IBM Plex Mono",monospace;color:#4dff7c;margin:0;white-space:pre;overflow:hidden}
+.panel{border:1px solid var(--dim);margin-top:14px}
+.panel div{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;padding:3px 10px}
+.panel div:first-child{background:var(--panel);font-weight:600}
+.panel span:last-child{white-space:nowrap}
+.page{border-top:1px dashed var(--dim);margin-top:28px;padding-top:20px}
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(16em,1fr));gap:4px 28px;margin:0;padding:0;list-style:none}
+.steps li{display:grid;grid-template-columns:3.2em minmax(0,1fr);padding:3px 0}
+.steps b{color:var(--hi);font-weight:600}
+.two{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:clamp(18px,3vw,36px)}
+dl{margin:0}
+dt{color:var(--hi);font-weight:600}
+dd{margin:0 0 10px}
+.hash{overflow-wrap:anywhere;font-size:14px}
+.p{border-top:1px dashed var(--dim);padding:12px 0}
+.p:first-of-type{border-top:0;padding-top:0}
+.p header{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.p header span{font-weight:600}
+button.copy{font:22px VT323,monospace;background:none;color:var(--g);border:1px solid var(--g);padding:0 14px;min-height:44px;text-shadow:inherit;cursor:pointer}
+button.copy:hover{background:var(--panel)}
+.p pre{color:var(--hi);font-size:14px;margin-top:8px}
+.keys{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin-top:26px}
+.keys a{background:var(--panel);padding:4px 8px;text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:36px;display:flex;align-items:center}
+.keys b{color:var(--hi);margin-right:8px}
+.label{display:flex;justify-content:space-between;align-items:center;gap:16px;max-width:1320px;margin:14px auto 0;padding:0 clamp(8px,2vw,24px);color:#8c8a80;font-size:12px}
+.label i{width:10px;height:10px;border-radius:50%;background:var(--g);box-shadow:0 0 8px var(--g);flex:none}
+@media(max-width:760px){.grid,.two{grid-template-columns:minmax(0,1fr)}.left{display:flex;flex-direction:column}.left h1{order:-4}.left .tag{order:-3}.left .cmd{order:-2}.left .btns{order:-1;margin-bottom:22px}.keys{grid-template-columns:repeat(2,minmax(0,1fr))}.ascii{font-size:9px}}
+@media(prefers-reduced-motion:reduce){.cmd span{animation:none}}
 </style>
 </head>
 <body>
-<section class="band">
-<div class="wrap">
-<div class="top">
+<div class="room">
+<div class="bezel"><div class="screen">
+<div class="bar"><span>BIBBLE/OS 0.2.0</span><span>SETUP BEREIT · 7,6 MB</span><span>WINDOWS 10/11 · x64 + ARM</span></div>
+
+<div class="grid" id="start">
+<div class="left">
+<h1>BIBBLE</h1>
+<p class="tag">// der Punkt, der deinen Desktop bedient.</p>
+<ul class="log" id="log"></ul>
+<div class="box"><h3>WARUM BIBBLE</h3><ul id="feat"></ul></div>
+<p class="cmd">C:\Users\du&gt; BibbleSetup.exe<span>_</span></p>
+<div class="btns"><a class="main" href="https://github.com/Danny6769/win-fast/releases/download/v0.2.0/BibbleSetup.exe">[ HERUNTERLADEN ]</a><a href="https://github.com/Danny6769/win-fast/releases/latest">[ VERSIONEN ]</a><a href="https://github.com/Danny6769/win-fast">[ QUELLCODE ]</a></div>
+</div>
 <div>
-<h1>Bibble für Windows</h1>
-<p class="lead">Der Punkt unten rechts, der deinen Desktop für dich bedient: mit Claude oder Codex, eigenem Cursor und einer Schnellspur, die einfache Befehle in unter einer Sekunde erledigt.</p>
-</div>
-<div class="get">
-<a class="btn" href="https://github.com/Danny6769/win-fast/releases/download/v0.2.0/BibbleSetup.exe">BibbleSetup.exe herunterladen</a>
-<span class="meta">Version 0.2.0 · 7,6 MB · Windows 10/11</span>
-<a class="meta" href="https://github.com/Danny6769/win-fast/releases/latest">Alle Versionen auf GitHub</a>
+<pre class="ascii" id="ascii" aria-label="Bibble-Punkt als Zeichenbild, darunter die Notch mit dem Schritt rechnet 12+23"></pre>
+<div class="panel"><div><span>SCHNELLSPUR OHNE KI</span><span>ZEIT</span></div><div><span>öffne Rechner</span><span>0,64 s</span></div><div><span>klick auf Sieben</span><span>0,80 s</span></div><div><span>öffne Rechner + rechne 12+23</span><span>0,73 s</span></div><div><span>dasselbe über Claude</span><span>4-8 s</span></div></div>
 </div>
 </div>
-<div class="fig" id="desk" role="img" aria-label="Desktop mit Bibble: oben die Notch mit dem aktuellen Schritt, der gezeichnete Cursor klickt eine umrahmte Taste im Rechner, daneben ein Editor, unten rechts der Bibble-Punkt"></div>
-</div>
+
+<section class="page" id="setup">
+<h2>&gt; WAS DAS SETUP MACHT</h2>
+<ol class="steps" id="steps"></ol>
 </section>
 
-<section class="band">
-<div class="wrap">
-<h2>Was das Setup macht</h2>
-<ol class="steps">
-<li><b>1. Entpacken</b><span>nach %LOCALAPPDATA%\Programs\win-fast</span></li>
-<li><b>2. uv prüfen</b><span>installiert den Python-Paketmanager, falls er fehlt</span></li>
-<li><b>3. Python einrichten</b><span>eigene Umgebung mit x64 Python 3.13, läuft auch auf ARM</span></li>
-<li><b>4. KIs verbinden</b><span>Claude Code und Codex bekommen win-fast als MCP-Server</span></li>
-<li><b>5. Autostart</b><span>Bibble startet nach jeder Anmeldung von selbst</span></li>
-<li><b>6. KI-Prompts</b><span>KI-Prompts.md mit fertigen Texten für weitere KIs</span></li>
-<li><b>7. Bibble starten</b><span>der Punkt erscheint unten rechts</span></li>
-</ol>
-</div>
-</section>
-
-<section class="band">
-<div class="wrap two">
+<section class="page two" id="info">
 <div>
-<h2>Was Bibble kann</h2>
-<ul class="feat">
-<li>Desktop-Aufgaben mit Claude oder Codex, umschaltbar mit einem Klick</li>
-<li>Eigener gezeichneter Cursor, deine Maus bleibt, wo sie ist</li>
-<li>Schnellspur ohne KI: „öffne Rechner und rechne 12+23 aus“ in 0,7 Sekunden</li>
-<li>Oben in der Notch jeder echte Schritt, Fehler und Wiederholungen in Rot</li>
-<li>Rahmen um jedes Ziel beim Klicken und Tippen</li>
-<li>Fenster nach vorn holen und am Ende aufräumen, zum Programmieren IDE und Aufgabe nebeneinander</li>
-<li>Sieht alle 5 Sekunden, woran du gerade arbeitest, und du kannst jederzeit eingreifen</li>
-</ul>
+<h2>&gt; SO STARTEST DU</h2>
+<ul class="log" id="howto"></ul>
 </div>
-<div class="req">
-<h3>Voraussetzungen</h3>
 <dl>
-<dt>Windows</dt><dd>Windows 10 oder 11, x64 oder ARM</dd>
-<dt>Für Bibble</dt><dd>Claude Code mit Anmeldung (für Codex zusätzlich die Codex CLI)</dd>
-<dt>Download</dt><dd>Das Repository ist privat: der Link funktioniert, wenn du bei GitHub mit Zugriff angemeldet bist.</dd>
-<dt>Prüfsumme SHA-256</dt><dd class="hash">5bf4019241fb49a95ef09678667006a78d928e4e300d9e6a316cbd7a563970ef</dd>
-<dt>Optionen</dt><dd><code>--yes</code>, <code>--target &lt;Ordner&gt;</code>, <code>--no-connect</code>, <code>--no-autostart</code>, <code>--no-start</code></dd>
+<dt>SYSTEM</dt><dd>Windows 10 oder 11, x64 oder ARM</dd>
+<dt>BRAUCHT</dt><dd>Claude Code mit Anmeldung, für Codex zusätzlich die Codex CLI</dd>
+<dt>ZUGANG</dt><dd>Repository ist privat: mit GitHub-Zugang angemeldet sein</dd>
+<dt>OPTIONEN</dt><dd>--yes  --target &lt;ordner&gt;  --no-connect  --no-autostart  --no-start</dd>
+<dt>SHA-256</dt><dd class="hash">5bf4019241fb49a95ef09678667006a78d928e4e300d9e6a316cbd7a563970ef</dd>
 </dl>
-</div>
-</div>
 </section>
 
-<section class="band">
-<div class="wrap">
-<h2>Prompts für deine KIs</h2>
-<p>Das Setup legt diese Texte mit dem richtigen Pfad in KI-Prompts.md ab. Hier stehen sie mit dem Standardpfad.</p>
-<div class="prompts" id="prompts"></div>
-</div>
+<section class="page" id="prompts">
+<h2>&gt; KI-PROMPTS</h2>
+<p>Das Setup schreibt diese Texte mit deinem Pfad in KI-Prompts.md. Hier mit dem Standardpfad.</p>
+<div id="pr"></div>
 </section>
 
-<footer class="band"><div class="wrap">win-fast und Bibble · Quellcode auf <a href="https://github.com/Danny6769/win-fast">github.com/Danny6769/win-fast</a></div></footer>
+<nav class="keys" aria-label="Bereiche"><a href="#start"><b>1</b>Download</a><a href="#setup"><b>2</b>Setup</a><a href="#info"><b>3</b>Start</a><a href="#prompts"><b>4</b>Prompts</a><a href="https://github.com/Danny6769/win-fast"><b>5</b>GitHub</a></nav>
+</div></div>
+<div class="label"><span>BIBBLE 2400 · MONOCHROM-TERMINAL · P1 PHOSPHOR</span><i aria-hidden="true"></i></div>
+</div>
 
 <script>
 {
 const exe = '%LOCALAPPDATA%\\Programs\\win-fast\\.venv\\Scripts\\win-fast.exe';
+const log = [['ok','Dateien entpackt (22)'],['ok','uv gefunden'],['ok','Python 3.13 x64 eingerichtet'],['ok','Claude Code verbunden'],['ok','Codex verbunden'],['ok','Autostart eingetragen'],['ok','KI-Prompts.md geschrieben'],['ok','Bibble läuft. Fahr mit der Maus über den Punkt.']];
+const feats = ['Claude oder Codex, mit einem Klick umschaltbar','Eigener Cursor, deine Maus bleibt, wo sie ist','Schnellspur ohne KI für einfache Befehle','Jeder Schritt live oben, Fehler in Rot','Rahmen um jedes Ziel beim Klicken und Tippen','Räumt am Ende auf: IDE und Aufgabe nebeneinander'];
+const steps = [['Entpacken','nach %LOCALAPPDATA%\\Programs\\win-fast'],['uv prüfen','installiert den Paketmanager, falls er fehlt'],['Python','eigene Umgebung, x64 Python 3.13, läuft auch auf ARM'],['KIs verbinden','Claude Code und Codex bekommen win-fast als MCP-Server'],['Autostart','Bibble startet nach jeder Anmeldung'],['KI-Prompts','KI-Prompts.md mit fertigen Texten'],['Starten','der Punkt erscheint unten rechts']];
+const howto = [['ok','BibbleSetup.exe herunterladen'],['ok','doppelklicken, mit J bestätigen'],['note','Windows-Warnung: Weitere Informationen > Trotzdem ausführen'],['ok','warten, bis "Fertig." erscheint (erstes Mal 1-2 min)'],['ok','Maus über den Punkt unten rechts, Aufgabe tippen, Enter']];
 const prompts = [
-  ['Claude Code verbinden', `Verbinde dich mit meinem Windows-MCP-Server win-fast. Führe dafür aus:\nclaude mcp add --scope user win-fast -- "${exe}"\nPrüfe danach mit dem Werkzeug "windows", ob du meine offenen Fenster siehst.`],
-  ['Codex verbinden', `Trage in meine Codex-Konfiguration (~/.codex/config.toml) diesen MCP-Server ein und behalte alles andere bei:\n\n[mcp_servers.win-fast]\ncommand = "${exe.replace(/\\/g, '/')}"\nargs = []\n\nPrüfe danach mit dem Werkzeug "windows", ob du meine Fenster siehst.`],
-  ['Claude Desktop verbinden', `Öffne %APPDATA%\\Claude\\claude_desktop_config.json und füge unter "mcpServers" hinzu, ohne andere Einträge zu ändern:\n"win-fast": { "command": "${exe.replace(/\\/g, '\\\\')}", "args": [] }\nSag mir danach, dass ich Claude Desktop neu starten soll.`],
-  ['So soll die KI arbeiten', `Du steuerst meinen Windows-Desktop mit win-fast. Erst schauen, dann klicken, dann prüfen. Ziele per Element aus ui_tree oder dem act-Ergebnis. Mehrere Schritte in EINEM act-Aufruf, warten mit wait_for. Apps mit {"run": ...} öffnen. Bei Fehlern act_resume. Am Ende tidy mit den Ergebnis-Fenstern. Zeig mir alles sichtbar am Desktop.`]
+ ['CLAUDE CODE VERBINDEN', `Verbinde dich mit meinem Windows-MCP-Server win-fast. Führe dafür aus:\nclaude mcp add --scope user win-fast -- "${exe}"\nPrüfe danach mit dem Werkzeug "windows", ob du meine offenen Fenster siehst.`],
+ ['CODEX VERBINDEN', `Trage in meine Codex-Konfiguration (~/.codex/config.toml) diesen MCP-Server ein und behalte alles andere bei:\n\n[mcp_servers.win-fast]\ncommand = "${exe.replace(/\\/g, '/')}"\nargs = []\n\nPrüfe danach mit dem Werkzeug "windows", ob du meine Fenster siehst.`],
+ ['CLAUDE DESKTOP VERBINDEN', `Öffne %APPDATA%\\Claude\\claude_desktop_config.json und füge unter "mcpServers" hinzu, ohne andere Einträge zu ändern:\n"win-fast": { "command": "${exe.replace(/\\/g, '\\\\')}", "args": [] }\nSag mir danach, dass ich Claude Desktop neu starten soll.`],
+ ['ANDERE KIS (CURSOR, VS CODE, WINDSURF)', `Füge meinen lokalen MCP-Server win-fast hinzu. Typ: stdio. Befehl: "${exe}". Keine Argumente.\nPrüfe danach mit dem Werkzeug "windows", ob die Verbindung steht.`],
+ ['SO SOLL DIE KI ARBEITEN', 'Du steuerst meinen Windows-Desktop mit win-fast. Erst schauen, dann klicken, dann prüfen. Ziele per Element aus ui_tree oder dem act-Ergebnis. Mehrere Schritte in EINEM act-Aufruf, warten mit wait_for. Apps mit {"run": ...} öffnen. Bei Fehlern act_resume. Am Ende tidy mit den Ergebnis-Fenstern. Zeig mir alles sichtbar am Desktop.']
 ];
 const esc = s => s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const box = document.getElementById('prompts');
-box.innerHTML = prompts.map(([t, p], i) => `<div class="pr"><header><h3>${esc(t)}</h3><button class="copy" type="button" id="copy-${i}" data-i="${i}">Kopieren</button></header><pre>${esc(p)}</pre></div>`).join('');
-box.addEventListener('click', e => {
-  const b = e.target.closest('.copy');
-  if (!b) return;
-  navigator.clipboard.writeText(prompts[+b.dataset.i][1]).then(() => { b.textContent = 'Kopiert'; setTimeout(() => b.textContent = 'Kopieren', 1400); }, () => { b.textContent = 'Bitte markieren'; });
+const line = ([k, t]) => `<li><span class="${k === 'ok' ? 'ok' : 'note'}">${k === 'ok' ? '[ OK ]' : '[INFO]'}</span> ${esc(t)}</li>`;
+document.getElementById('log').innerHTML = log.map(line).join('');
+document.getElementById('howto').innerHTML = howto.map(line).join('');
+document.getElementById('feat').innerHTML = feats.map(f => `<li>${esc(f)}</li>`).join('');
+document.getElementById('steps').innerHTML = steps.map(([a, b], i) => `<li><b>[${i + 1}/7]</b><span><b>${esc(a)}</b> ${esc(b)}</span></li>`).join('');
+document.getElementById('pr').innerHTML = prompts.map(([t, p], i) => `<div class="p"><header><span>${esc(t)}</span><button class="copy" type="button" id="copy-${i}" data-i="${i}">[ KOPIEREN ]</button></header><pre>${esc(p)}</pre></div>`).join('');
+document.getElementById('pr').addEventListener('click', e => {
+ const b = e.target.closest('.copy');
+ if (!b) return;
+ navigator.clipboard.writeText(prompts[+b.dataset.i][1]).then(() => { b.textContent = '[ KOPIERT ]'; setTimeout(() => b.textContent = '[ KOPIEREN ]', 1400); }, () => { b.textContent = '[ MARKIEREN ]'; });
 });
-const s = document.getElementById('desk');
-const draw = () => {
-  const W = s.clientWidth, H = s.clientHeight, narrow = W < 560;
-  const g = Math.max(14, W * 0.03), top = H * 0.17, bottom = H - H * 0.13;
-  const leftW = narrow ? 0 : (W - 3 * g) * 0.5;
-  const cx = narrow ? g : g * 2 + leftW, cw = narrow ? W - 2 * g : W - cx - g;
-  const keys = ['7','8','9','×','4','5','6','−','1','2','3','+','±','0',',','='];
-  const kw = (cw - 5 * 8) / 4, kh = Math.min(42, (bottom - top - 110) / 4.4);
-  const ky = bottom - 4 * (kh + 8) - 4;
-  let k = '';
-  keys.forEach((t, i) => {
-    const x = cx + 8 + (i % 4) * (kw + 8), y = ky + Math.floor(i / 4) * (kh + 8), eq = t === '=';
-    k += `<rect x="${x}" y="${y}" width="${kw}" height="${kh}" rx="6" fill="${eq ? '#4cc2ff' : '#2a3142'}"/><text x="${x + kw / 2}" y="${y + kh / 2 + 6}" text-anchor="middle" font-size="16" fill="${eq ? '#06202e' : '#e8ecf2'}" font-family="Inter">${t}</text>`;
-  });
-  const tx = cx + 8, ty = ky;
-  const notchW = Math.min(W - 2 * g, narrow ? 260 : 330);
-  const nx = (W - notchW) / 2;
-  const curX = tx + kw * 0.62, curY = ty + kh * 0.62;
-  s.innerHTML = `<svg viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">
-<defs><linearGradient id="sky" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#18223a"/><stop offset="1" stop-color="#0b0f1a"/></linearGradient></defs>
-<rect width="${W}" height="${H}" fill="url(#sky)"/>
-<circle cx="${W * 0.82}" cy="${H * 0.2}" r="${H * 0.5}" fill="#1d2b4a" opacity=".55"/>
-${narrow ? '' : `<rect x="${g}" y="${top}" width="${leftW}" height="${bottom - top}" rx="10" fill="#161b26" stroke="#2a3140"/>
-<rect x="${g}" y="${top}" width="${leftW}" height="34" rx="10" fill="#1e2432"/><text x="${g + 14}" y="${top + 22}" font-size="13" fill="#c9d1dc" font-family="Inter">aufgabe.cs · Visual Studio</text>
-${[0,1,2,3,4,5,6].map(i => `<rect x="${g + 18 + (i % 2) * 18}" y="${top + 54 + i * 22}" width="${(leftW - 60) * [0.6,0.45,0.8,0.5,0.7,0.35,0.55][i]}" height="8" rx="4" fill="${['#4cc2ff','#c792ea','#e8ecf2','#7fdba0','#e8ecf2','#c792ea','#4cc2ff'][i]}" opacity=".75"/>`).join('')}`}
-<rect x="${cx}" y="${top}" width="${cw}" height="${bottom - top}" rx="10" fill="#161b26" stroke="#2a3140"/>
-<rect x="${cx}" y="${top}" width="${cw}" height="34" rx="10" fill="#1e2432"/><text x="${cx + 14}" y="${top + 22}" font-size="13" fill="#c9d1dc" font-family="Inter">Rechner</text>
-<text x="${cx + cw - 16}" y="${ky - 16}" text-anchor="end" font-size="${Math.min(44, kh * 1.1)}" font-weight="600" fill="#ffffff" font-family="Sora">12 + 23 = 35</text>
-${k}
-<rect x="${tx - 4}" y="${ty - 4}" width="${kw + 8}" height="${kh + 8}" rx="9" fill="none" stroke="#ffffff" stroke-width="2.2"/>
-<rect x="${tx - 4}" y="${ty - 30}" width="52" height="20" rx="10" fill="#0a0a0c" stroke="rgba(255,255,255,.25)"/><text x="${tx + 22}" y="${ty - 16}" text-anchor="middle" font-size="12" font-weight="600" fill="#fff" font-family="Inter">Klick</text>
-<circle class="pulse" cx="${curX}" cy="${curY}" r="10" fill="none" stroke="#f0f0f4" stroke-width="2"/>
-<path transform="translate(${curX} ${curY}) scale(1.3)" d="M0 0 L0 16.5 L4.4 12.6 L7.4 19.3 L10.3 18 L7.4 11.5 L12.6 11.5 Z" fill="#0a0a0c" stroke="#e2e2e8" stroke-width="1.1" stroke-linejoin="round"/>
-<rect x="${nx}" y="10" width="${notchW}" height="32" rx="16" fill="#08080a" stroke="rgba(255,255,255,.12)"/>
-<circle cx="${nx + 18}" cy="26" r="5" fill="none" stroke="#fff" stroke-width="1.6"/>
-<text x="${nx + 32}" y="31" font-size="13.5" font-weight="600" fill="#fff" font-family="Inter">${narrow ? 'rechnet 12+23' : 'rechnet 12+23 · Rechner'}</text>
-<text x="${nx + notchW - 14}" y="31" text-anchor="end" font-size="12" fill="rgba(255,255,255,.55)" font-family="Inter">1 s</text>
-<circle cx="${W - g - 12}" cy="${H - 18}" r="9" fill="var(--green, #30d158)"/>
-<circle cx="${W - g - 12}" cy="${H - 18}" r="9" fill="none" stroke="#30d158" stroke-width="2" class="pulse"/>
-</svg>`;
-};
-const ro = new ResizeObserver(draw);
-ro.observe(s);
+let art = '';
+for (let y = -10; y <= 10; y++) {
+ let row = '';
+ for (let x = -22; x <= 22; x++) {
+  const d = Math.hypot(x / 2.1, y);
+  row += d < 5.6 ? '@' : d < 6.6 ? '%' : d < 7.2 ? '+' : Math.abs(d - 9.2) < .45 ? '.' : ' ';
+ }
+ art += row + '\n';
+}
+document.getElementById('ascii').textContent = '   (  rechnet 12+23 · Rechner   1 s )\n\n' + art;
 }
 </script>
 </body>
