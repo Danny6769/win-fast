@@ -79,3 +79,52 @@ def test_local_server_needs_the_key(tmp_path):
         assert json.loads(ok.read())['phase'] == 'idle'
     finally:
         server.shutdown()
+
+
+def test_browser_open_follows_the_exclusive_lockfile(tmp_path):
+    import ctypes
+    from ctypes import wintypes
+
+    assert not setup.browser_open(tmp_path)
+    lock = tmp_path / 'lockfile'
+    lock.write_text('')
+    assert not setup.browser_open(tmp_path)
+    create = ctypes.windll.kernel32.CreateFileW
+    create.restype = wintypes.HANDLE
+    handle = create(str(lock), 0x40000000, 0, None, 3, 0x80, None)
+    try:
+        assert setup.browser_open(tmp_path)
+    finally:
+        ctypes.windll.kernel32.CloseHandle(handle)
+    assert not setup.browser_open(tmp_path)
+
+
+class _Gone:
+    def poll(self):
+        return 0
+
+
+def test_watch_returns_on_close_or_when_the_window_never_comes(tmp_path):
+    session = setup.Session(tmp_path)
+    session.closing = True
+    setup.watch(session, _Gone(), tmp_path, poll=0.01)
+    session.closing = False
+    started = setup.time.monotonic()
+    setup.watch(session, _Gone(), tmp_path, limit=0.1, poll=0.01)
+    assert setup.time.monotonic() - started < 2
+
+
+def test_watch_waits_while_installing(tmp_path, monkeypatch):
+    session = setup.Session(tmp_path)
+    session.phase = 'running'
+    calls = []
+
+    def sleep(_):
+        calls.append(1)
+        if len(calls) == 5:
+            session.phase = 'done'
+            session.closing = True
+
+    monkeypatch.setattr(setup.time, 'sleep', sleep)
+    setup.watch(session, _Gone(), tmp_path)
+    assert len(calls) == 5

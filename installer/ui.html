@@ -118,14 +118,26 @@ const paint = st => {
   $('close').focus();
  }
 };
-const poll = () => call('/state').then(paint).catch(() => {});
+let misses = 0;
+const lost = () => {
+ clearInterval(timer);
+ $('setup').hidden = true;
+ $('run').hidden = false;
+ $('title').textContent = 'Setup beendet';
+ $('msg').className = 'msg err';
+ $('msg').textContent = 'Das Setup läuft nicht mehr. Schließ dieses Fenster und starte BibbleSetup erneut.';
+ $('end').hidden = false;
+ $('prompts').hidden = true;
+ $('close').textContent = 'Schließen';
+};
+const poll = () => call('/state').then(st => { misses = 0; paint(st); }).catch(() => { if (++misses === 4) lost(); });
 $('go').addEventListener('click', () => {
- call('/start', {connect: $('connect').checked, autostart: $('autostart').checked, start: $('start').checked}).then(paint);
- timer = setInterval(poll, 300);
+ call('/start', {connect: $('connect').checked, autostart: $('autostart').checked, start: $('start').checked}).then(paint).catch(lost);
 });
 $('prompts').addEventListener('click', () => call('/prompts', {}));
-$('close').addEventListener('click', () => call('/close', {}).finally(() => window.close()));
+$('close').addEventListener('click', () => call('/close', {}).catch(() => {}).finally(() => window.close()));
 poll();
+timer = setInterval(poll, 400);
 }
 </script>
 </body>

@@ -34,6 +34,19 @@ def close_splash():
             pass
 
 
+def log(text):
+    try:
+        with open(Path(tempfile.gettempdir()) / 'bibble-setup.log', 'a', encoding='utf-8') as out:
+            out.write(time.strftime('%Y-%m-%d %H:%M:%S ') + text + '\n')
+    except OSError:
+        pass
+
+
+def log_crash(kind, value, tb):
+    import traceback
+    log('absturz: ' + ''.join(traceback.format_exception(kind, value, tb)).strip())
+
+
 def bundle_dir():
     return Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
 
@@ -271,6 +284,7 @@ class Session:
         self.steps = [{'state': 'wait', 'detail': ''} for _ in STEPS]
         self.finished = threading.Event()
         self.proc = None
+        self.closing = False
 
     def on(self, kind, n, text=''):
         with self.lock:
@@ -308,6 +322,7 @@ class Session:
                         item['state'] = 'done'
                 self.notes, self.phase = notes, 'done'
         except Exception as exc:
+            log(f'fehler: {exc}')
             with self.lock:
                 for item in self.steps:
                     if item['state'] == 'active':
@@ -351,8 +366,8 @@ def handler(session, page):
                 session.start(body)
             elif self.path == '/prompts':
                 open_file(session.target / 'KI-Prompts.md')
-            elif self.path == '/close' and session.proc:
-                threading.Timer(0.8, session.proc.terminate).start()
+            elif self.path == '/close':
+                session.closing = True
             self.reply(200, session.state())
 
     return Handler
@@ -388,16 +403,59 @@ def gui(target, exe):
                              '--no-default-browser-check', '--disable-extensions', '--disable-sync',
                              '--disable-features=Translate,msEdgeSidebarV2,msUndersideButton',
                              f'--window-size={w},{h}', f'--window-position={x},{y}'])
+    log(f'browser {exe} pid {proc.pid} profile {profile} port {server.server_address[1]}')
     fallback = threading.Timer(25, close_splash)
     fallback.daemon = True
     fallback.start()
-    proc.wait()
+    watch(session, proc, profile)
     close_splash()
-    if session.phase == 'running':
-        session.finished.wait()
     server.shutdown()
+    for _ in range(20):
+        if not browser_open(profile):
+            break
+        time.sleep(0.25)
     shutil.rmtree(profile, ignore_errors=True)
+    log(f'ende {session.phase}')
     return {'done': 0, 'error': 2}.get(session.phase, 1)
+
+
+def browser_open(profile):
+    lock = Path(profile) / 'lockfile'
+    if not lock.exists():
+        return False
+    try:
+        with open(lock, 'a'):
+            return False
+    except OSError:
+        return True
+
+
+def watch(session, proc, profile, limit=90, poll=0.5):
+    start, seen, gone = time.monotonic(), False, 0
+    while True:
+        time.sleep(poll)
+        if session.phase == 'running':
+            continue
+        if session.closing:
+            log('fenster: Fertig geklickt')
+            return
+        if browser_open(profile):
+            seen, gone = True, 0
+            continue
+        if proc.poll() is None:
+            continue
+        gone += 1
+        if seen and gone >= 4:
+            log('fenster geschlossen')
+            return
+        if not seen and time.monotonic() - start > limit:
+            log('fenster nie erschienen')
+            return
+
+
+def sysconfig_platform():
+    import sysconfig
+    return sysconfig.get_platform()
 
 
 def attach_console(create=False):
@@ -420,6 +478,9 @@ def main(argv=None):
     parser.add_argument('--no-start', action='store_true')
     args = parser.parse_args(argv)
     target = args.target.resolve()
+    sys.excepthook = log_crash
+    threading.excepthook = lambda a: log_crash(a.exc_type, a.exc_value, a.exc_traceback)
+    log(f'start {sysconfig_platform()} ziel {target}')
     exe = None if (args.yes or args.console) else browser()
     if exe:
         return gui(target, exe)
