@@ -12,7 +12,7 @@
    PICTURE pressed porcelain desktop with two raised windows, a glass notch capsule floating over it and Bibble as a glass bead in a hollow
    COLOUR porcelain #f1f2f5, light #ffffff, shade #c9d0db, ink #1b1f2a, ultramarine #3346ff as the only accent; night porcelain #1d2026
    TYPE Manrope 800 for titles, Instrument Sans for text
-   LAYOUT glass capsule nav; title and download left, tray picture right; route of 7 setup beads; features beside an inset well; prompts in inset wells */
+   LAYOUT glass capsule nav; title and download left, tray picture right; route of 7 setup beads; one line of needs; prompts in inset wells */
 :root{color-scheme:light dark;--bg:light-dark(#f1f2f5,#1d2026);--hi:light-dark(#ffffff,#2a2e36);--sh:light-dark(#c9d0db,#121418);--ink:light-dark(#1b1f2a,#eceef3);--soft:light-dark(#5b6475,#a3abba);--blue:#3346ff;--glass:light-dark(rgba(255,255,255,.42),rgba(40,44,54,.45));--edge:light-dark(rgba(255,255,255,.9),rgba(255,255,255,.14))}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
@@ -72,15 +72,8 @@ section.band{padding:clamp(40px,6vw,84px) 0}
 .route li b{display:block;color:var(--ink);font:700 15px Manrope,sans-serif;margin:12px 0 2px}
 .route li i{display:grid;place-items:center;width:46px;height:46px;margin:0 auto;border-radius:50%;font:800 16px Manrope,sans-serif;font-style:normal;color:var(--ink);position:relative;z-index:1}
 .route li:last-child i{background:var(--blue);color:#fff;box-shadow:0 8px 18px rgba(51,70,255,.45)}
-.two{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:clamp(24px,4vw,48px);align-items:start}
-.feat{list-style:none;margin:0;padding:0;display:grid;gap:14px}
-.feat li{display:grid;grid-template-columns:22px minmax(0,1fr);gap:14px;font-size:17px}
-.feat li::before{content:"";width:14px;height:14px;margin-top:6px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff 0 16%,#9aa6ff 36%,var(--blue) 75%);box-shadow:0 3px 8px rgba(51,70,255,.35)}
-.facts{border-radius:26px;padding:24px 26px}
-.facts dl{margin:0;display:grid;gap:12px}
-.facts dt{font:700 14px Manrope,sans-serif}
-.facts dd{margin:0;color:var(--soft);font-size:15px}
 .hash{overflow-wrap:anywhere;font:13px/1.5 ui-monospace,Consolas,monospace}
+.needs{color:var(--soft);font-size:15px;margin:0}
 .prompts{display:grid;gap:18px}
 .pr{border-radius:24px;padding:18px 20px}
 .pr header{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px}
@@ -88,21 +81,21 @@ section.band{padding:clamp(40px,6vw,84px) 0}
 .copy:active,.copy.done{box-shadow:inset 3px 3px 7px var(--sh),inset -3px -3px 7px var(--hi);color:var(--blue)}
 pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.6 ui-monospace,Consolas,monospace;color:var(--soft)}
 footer{padding:28px 0 48px;color:var(--soft);font-size:14px;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
-@media(max-width:860px){.hero,.two{grid-template-columns:minmax(0,1fr)}.tray{order:2}}
+@media(max-width:860px){.hero{grid-template-columns:minmax(0,1fr)}.tray{order:2}}
 @media(max-width:700px){.route{grid-template-columns:minmax(0,1fr);text-align:left;padding:22px}.route::before{left:44px;right:auto;top:30px;bottom:30px;width:6px;height:auto;background:linear-gradient(180deg,var(--blue),#8f9bff)}.route li{display:grid;grid-template-columns:46px minmax(0,1fr);gap:14px;text-align:left;align-items:center}.route li i{margin:0}.route li b{margin:0}.links a:not(.pill){display:none}.tray{aspect-ratio:6/5}.notch{font-size:12px}}
 @media(prefers-reduced-motion:reduce){.bead{animation:none}.dl,.copy{transition:none}}
 </style>
 </head>
 <body>
-<nav class="top glassy" aria-label="Hauptnavigation"><a class="brand" href="#start"><span class="bead-s"></span>Bibble</a><div class="links"><a href="#setup">Setup</a><a href="#features">Funktionen</a><a href="#prompts">Prompts</a><a href="https://github.com/Danny6769/win-fast">GitHub</a><a class="pill" href="https://github.com/Danny6769/win-fast/releases/download/v0.2.0/BibbleSetup.exe">Laden</a></div></nav>
+<nav class="top glassy" aria-label="Hauptnavigation"><a class="brand" href="#start"><span class="bead-s"></span>Bibble</a><div class="links"><a href="#setup">Setup</a><a href="#prompts">Prompts</a><a href="https://github.com/Danny6769/win-fast">GitHub</a><a class="pill" href="https://github.com/Danny6769/win-fast/releases/download/v0.2.0/BibbleSetup.exe">Laden</a></div></nav>
 
 <main class="wrap" id="start">
 <section class="hero">
 <div>
 <h1>Bibble für Windows</h1>
-<p class="lead">Eine kleine Glasperle unten rechts. Du schreibst, was du brauchst, und Bibble klickt, tippt und räumt auf, mit Claude oder Codex und einem eigenen Cursor.</p>
+<p class="lead">Bedient deinen Windows-Desktop für dich.</p>
 <a class="dl raise" href="https://github.com/Danny6769/win-fast/releases/download/v0.2.0/BibbleSetup.exe"><span class="ic" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2v10M4.5 8 9 12.5 13.5 8M3 16h12"/></svg></span>BibbleSetup.exe laden</a>
-<p class="meta"><b>Version 0.2.0</b>, 7,6 MB, Windows 10 und 11. Privates Repository: mit GitHub-Zugang angemeldet sein.</p>
+<p class="meta"><b>Version 0.2.0</b>, Windows 10 und 11</p>
 </div>
 <div class="tray raise" role="img" aria-label="Porzellan-Schale mit Desktop: Editor und Rechner als Fenster, darüber die gläserne Notch mit rechnet 12+23, unten rechts Bibble als Glasperle">
 <div class="desk well">
@@ -116,29 +109,16 @@ footer{padding:28px 0 48px;color:var(--soft);font-size:14px;display:flex;justify
 </section>
 
 <section class="band" id="setup">
-<h2>Sieben Schritte, ein Doppelklick</h2>
+<h2>Setup</h2>
 <ol class="route well" id="route"></ol>
 </section>
 
-<section class="band two" id="features">
-<div>
-<h2>Was Bibble kann</h2>
-<ul class="feat" id="feat"></ul>
-</div>
-<div class="facts well">
-<dl>
-<dt>System</dt><dd>Windows 10 oder 11, x64 und ARM</dd>
-<dt>Braucht</dt><dd>Claude Code mit Anmeldung, für Codex zusätzlich die Codex CLI</dd>
-<dt>Erster Start</dt><dd>Bei der Windows-Warnung: Weitere Informationen, dann Trotzdem ausführen</dd>
-<dt>Optionen</dt><dd>--yes, --target, --no-connect, --no-autostart, --no-start</dd>
-<dt>SHA-256</dt><dd class="hash">5bf4019241fb49a95ef09678667006a78d928e4e300d9e6a316cbd7a563970ef</dd>
-</dl>
-</div>
+<section class="band" style="padding-top:0">
+<p class="needs">Braucht Claude Code. Bei der Windows-Warnung: Weitere Informationen, Trotzdem ausführen.</p>
 </section>
 
 <section class="band" id="prompts">
-<h2>Prompts für deine KIs</h2>
-<p style="color:var(--soft)">Das Setup schreibt diese Texte mit deinem Pfad in KI-Prompts.md. Hier stehen sie mit dem Standardpfad.</p>
+<h2>Prompts</h2>
 <div class="prompts" id="pr"></div>
 </section>
 </main>
@@ -147,18 +127,15 @@ footer{padding:28px 0 48px;color:var(--soft);font-size:14px;display:flex;justify
 <script>
 {
 const exe = '%LOCALAPPDATA%\\Programs\\win-fast\\.venv\\Scripts\\win-fast.exe';
-const steps = [['Entpacken','nach Programs\\win-fast'],['uv','Paketmanager, falls er fehlt'],['Python','x64 3.13, auch auf ARM'],['Verbinden','Claude Code und Codex'],['Autostart','nach jeder Anmeldung'],['Prompts','KI-Prompts.md'],['Bibble','die Perle erscheint']];
-const feats = ['Claude oder Codex, mit einem Klick umschaltbar','Eigener Cursor, deine Maus bleibt, wo sie ist','Schnellspur ohne KI: „öffne Rechner und rechne 12+23 aus“ in 0,7 Sekunden','Jeder Schritt live in der Notch, Fehler und Wiederholungen in Rot','Ein Rahmen um jedes Ziel beim Klicken und Tippen','Räumt am Ende auf: IDE und Aufgabe nebeneinander'];
+const steps = [['Entpacken',''],['uv',''],['Python',''],['KIs verbinden',''],['Autostart',''],['Prompts',''],['Start','']];
 const prompts = [
  ['Claude Code verbinden', `Verbinde dich mit meinem Windows-MCP-Server win-fast. Führe dafür aus:\nclaude mcp add --scope user win-fast -- "${exe}"\nPrüfe danach mit dem Werkzeug "windows", ob du meine offenen Fenster siehst.`],
  ['Codex verbinden', `Trage in meine Codex-Konfiguration (~/.codex/config.toml) diesen MCP-Server ein und behalte alles andere bei:\n\n[mcp_servers.win-fast]\ncommand = "${exe.replace(/\\/g, '/')}"\nargs = []`],
  ['Claude Desktop verbinden', `Öffne %APPDATA%\\Claude\\claude_desktop_config.json und füge unter "mcpServers" hinzu, ohne andere Einträge zu ändern:\n"win-fast": { "command": "${exe.replace(/\\/g, '\\\\')}", "args": [] }`],
- ['Andere KIs mit MCP', `Füge meinen lokalen MCP-Server win-fast hinzu. Typ: stdio. Befehl: "${exe}". Keine Argumente.`],
- ['So soll die KI arbeiten', 'Du steuerst meinen Windows-Desktop mit win-fast. Erst schauen, dann klicken, dann prüfen. Mehrere Schritte in EINEM act-Aufruf, warten mit wait_for. Apps mit {"run": ...} öffnen. Am Ende tidy mit den Ergebnis-Fenstern.']
+ ['Andere KIs mit MCP', `Füge meinen lokalen MCP-Server win-fast hinzu. Typ: stdio. Befehl: "${exe}". Keine Argumente.`]
 ];
 const esc = s => s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 document.getElementById('route').innerHTML = steps.map(([a, b], i) => `<li><i class="raise">${i + 1}</i><span><b>${esc(a)}</b>${esc(b)}</span></li>`).join('');
-document.getElementById('feat').innerHTML = feats.map(f => `<li>${esc(f)}</li>`).join('');
 document.getElementById('keys').innerHTML = Array.from({length: 12}, (_, i) => `<span${i === 8 ? ' class="on"' : ''}></span>`).join('');
 const box = document.getElementById('pr');
 box.innerHTML = prompts.map(([t, p], i) => `<div class="pr well"><header><h3>${esc(t)}</h3><button class="copy" type="button" id="copy-${i}" data-i="${i}">Kopieren</button></header><pre>${esc(p)}</pre></div>`).join('');

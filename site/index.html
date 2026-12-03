@@ -66,7 +66,7 @@ dd{margin:0 0 10px}
 button.copy{font:22px VT323,monospace;background:none;color:var(--g);border:1px solid var(--g);padding:0 14px;min-height:44px;text-shadow:inherit;cursor:pointer}
 button.copy:hover{background:var(--panel)}
 .p pre{color:var(--hi);font-size:14px;margin-top:8px}
-.keys{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin-top:26px}
+.keys{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:26px}
 .keys a{background:var(--panel);padding:4px 8px;text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:36px;display:flex;align-items:center}
 .keys b{color:var(--hi);margin-right:8px}
 .label{display:flex;justify-content:space-between;align-items:center;gap:16px;max-width:1320px;margin:14px auto 0;padding:0 clamp(8px,2vw,24px);color:#8c8a80;font-size:12px}
@@ -78,49 +78,35 @@ button.copy:hover{background:var(--panel)}
 <body>
 <div class="room">
 <div class="bezel"><div class="screen">
-<div class="bar"><span>BIBBLE/OS 0.2.0</span><span>SETUP BEREIT · 7,6 MB</span><span>WINDOWS 10/11 · x64 + ARM</span></div>
+<div class="bar"><span>BIBBLE/OS 0.2.0</span><span>SETUP</span><span>WINDOWS 10/11 · x64 + ARM</span></div>
 
 <div class="grid" id="start">
 <div class="left">
 <h1>BIBBLE</h1>
-<p class="tag">// der Punkt, der deinen Desktop bedient.</p>
+<p class="tag">// bedient deinen Windows-Desktop.</p>
 <ul class="log" id="log"></ul>
-<div class="box"><h3>WARUM BIBBLE</h3><ul id="feat"></ul></div>
 <p class="cmd">C:\Users\du&gt; BibbleSetup.exe<span>_</span></p>
 <div class="btns"><a class="main" href="https://github.com/Danny6769/win-fast/releases/download/v0.2.0/BibbleSetup.exe">[ HERUNTERLADEN ]</a><a href="https://github.com/Danny6769/win-fast/releases/latest">[ VERSIONEN ]</a><a href="https://github.com/Danny6769/win-fast">[ QUELLCODE ]</a></div>
 </div>
 <div>
 <pre class="ascii" id="ascii" aria-label="Bibble-Punkt als Zeichenbild, darunter die Notch mit dem Schritt rechnet 12+23"></pre>
-<div class="panel"><div><span>SCHNELLSPUR OHNE KI</span><span>ZEIT</span></div><div><span>öffne Rechner</span><span>0,64 s</span></div><div><span>klick auf Sieben</span><span>0,80 s</span></div><div><span>öffne Rechner + rechne 12+23</span><span>0,73 s</span></div><div><span>dasselbe über Claude</span><span>4-8 s</span></div></div>
 </div>
 </div>
 
-<section class="page" id="setup">
-<h2>&gt; WAS DAS SETUP MACHT</h2>
-<ol class="steps" id="steps"></ol>
-</section>
-
-<section class="page two" id="info">
-<div>
-<h2>&gt; SO STARTEST DU</h2>
-<ul class="log" id="howto"></ul>
-</div>
+<section class="page" id="info">
 <dl>
-<dt>SYSTEM</dt><dd>Windows 10 oder 11, x64 oder ARM</dd>
-<dt>BRAUCHT</dt><dd>Claude Code mit Anmeldung, für Codex zusätzlich die Codex CLI</dd>
-<dt>ZUGANG</dt><dd>Repository ist privat: mit GitHub-Zugang angemeldet sein</dd>
-<dt>OPTIONEN</dt><dd>--yes  --target &lt;ordner&gt;  --no-connect  --no-autostart  --no-start</dd>
-<dt>SHA-256</dt><dd class="hash">5bf4019241fb49a95ef09678667006a78d928e4e300d9e6a316cbd7a563970ef</dd>
+<dt>SYSTEM</dt><dd>Windows 10 und 11</dd>
+<dt>BRAUCHT</dt><dd>Claude Code</dd>
+<dt>WARNUNG BEIM START</dt><dd>Weitere Informationen, Trotzdem ausführen</dd>
 </dl>
 </section>
 
 <section class="page" id="prompts">
-<h2>&gt; KI-PROMPTS</h2>
-<p>Das Setup schreibt diese Texte mit deinem Pfad in KI-Prompts.md. Hier mit dem Standardpfad.</p>
+<h2>&gt; PROMPTS</h2>
 <div id="pr"></div>
 </section>
 
-<nav class="keys" aria-label="Bereiche"><a href="#start"><b>1</b>Download</a><a href="#setup"><b>2</b>Setup</a><a href="#info"><b>3</b>Start</a><a href="#prompts"><b>4</b>Prompts</a><a href="https://github.com/Danny6769/win-fast"><b>5</b>GitHub</a></nav>
+<nav class="keys" aria-label="Bereiche"><a href="#start"><b>1</b>Download</a><a href="#info"><b>2</b>Info</a><a href="#prompts"><b>3</b>Prompts</a><a href="https://github.com/Danny6769/win-fast"><b>4</b>GitHub</a></nav>
 </div></div>
 <div class="label"><span>BIBBLE 2400 · MONOCHROM-TERMINAL · P1 PHOSPHOR</span><i aria-hidden="true"></i></div>
 </div>
@@ -128,23 +114,16 @@ button.copy:hover{background:var(--panel)}
 <script>
 {
 const exe = '%LOCALAPPDATA%\\Programs\\win-fast\\.venv\\Scripts\\win-fast.exe';
-const log = [['ok','Dateien entpackt (22)'],['ok','uv gefunden'],['ok','Python 3.13 x64 eingerichtet'],['ok','Claude Code verbunden'],['ok','Codex verbunden'],['ok','Autostart eingetragen'],['ok','KI-Prompts.md geschrieben'],['ok','Bibble läuft. Fahr mit der Maus über den Punkt.']];
-const feats = ['Claude oder Codex, mit einem Klick umschaltbar','Eigener Cursor, deine Maus bleibt, wo sie ist','Schnellspur ohne KI für einfache Befehle','Jeder Schritt live oben, Fehler in Rot','Rahmen um jedes Ziel beim Klicken und Tippen','Räumt am Ende auf: IDE und Aufgabe nebeneinander'];
-const steps = [['Entpacken','nach %LOCALAPPDATA%\\Programs\\win-fast'],['uv prüfen','installiert den Paketmanager, falls er fehlt'],['Python','eigene Umgebung, x64 Python 3.13, läuft auch auf ARM'],['KIs verbinden','Claude Code und Codex bekommen win-fast als MCP-Server'],['Autostart','Bibble startet nach jeder Anmeldung'],['KI-Prompts','KI-Prompts.md mit fertigen Texten'],['Starten','der Punkt erscheint unten rechts']];
-const howto = [['ok','BibbleSetup.exe herunterladen'],['ok','doppelklicken, mit J bestätigen'],['note','Windows-Warnung: Weitere Informationen > Trotzdem ausführen'],['ok','warten, bis "Fertig." erscheint (erstes Mal 1-2 min)'],['ok','Maus über den Punkt unten rechts, Aufgabe tippen, Enter']];
+const log = [['ok','Dateien entpackt (22)'],['ok','uv gefunden'],['ok','Python 3.13 x64 eingerichtet'],['ok','Claude Code verbunden'],['ok','Codex verbunden'],['ok','Autostart eingetragen'],['ok','KI-Prompts.md geschrieben'],['ok','Bibble läuft.']];
 const prompts = [
  ['CLAUDE CODE VERBINDEN', `Verbinde dich mit meinem Windows-MCP-Server win-fast. Führe dafür aus:\nclaude mcp add --scope user win-fast -- "${exe}"\nPrüfe danach mit dem Werkzeug "windows", ob du meine offenen Fenster siehst.`],
  ['CODEX VERBINDEN', `Trage in meine Codex-Konfiguration (~/.codex/config.toml) diesen MCP-Server ein und behalte alles andere bei:\n\n[mcp_servers.win-fast]\ncommand = "${exe.replace(/\\/g, '/')}"\nargs = []\n\nPrüfe danach mit dem Werkzeug "windows", ob du meine Fenster siehst.`],
  ['CLAUDE DESKTOP VERBINDEN', `Öffne %APPDATA%\\Claude\\claude_desktop_config.json und füge unter "mcpServers" hinzu, ohne andere Einträge zu ändern:\n"win-fast": { "command": "${exe.replace(/\\/g, '\\\\')}", "args": [] }\nSag mir danach, dass ich Claude Desktop neu starten soll.`],
- ['ANDERE KIS (CURSOR, VS CODE, WINDSURF)', `Füge meinen lokalen MCP-Server win-fast hinzu. Typ: stdio. Befehl: "${exe}". Keine Argumente.\nPrüfe danach mit dem Werkzeug "windows", ob die Verbindung steht.`],
- ['SO SOLL DIE KI ARBEITEN', 'Du steuerst meinen Windows-Desktop mit win-fast. Erst schauen, dann klicken, dann prüfen. Ziele per Element aus ui_tree oder dem act-Ergebnis. Mehrere Schritte in EINEM act-Aufruf, warten mit wait_for. Apps mit {"run": ...} öffnen. Bei Fehlern act_resume. Am Ende tidy mit den Ergebnis-Fenstern. Zeig mir alles sichtbar am Desktop.']
+ ['ANDERE KIS (CURSOR, VS CODE, WINDSURF)', `Füge meinen lokalen MCP-Server win-fast hinzu. Typ: stdio. Befehl: "${exe}". Keine Argumente.\nPrüfe danach mit dem Werkzeug "windows", ob die Verbindung steht.`]
 ];
 const esc = s => s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const line = ([k, t]) => `<li><span class="${k === 'ok' ? 'ok' : 'note'}">${k === 'ok' ? '[ OK ]' : '[INFO]'}</span> ${esc(t)}</li>`;
 document.getElementById('log').innerHTML = log.map(line).join('');
-document.getElementById('howto').innerHTML = howto.map(line).join('');
-document.getElementById('feat').innerHTML = feats.map(f => `<li>${esc(f)}</li>`).join('');
-document.getElementById('steps').innerHTML = steps.map(([a, b], i) => `<li><b>[${i + 1}/7]</b><span><b>${esc(a)}</b> ${esc(b)}</span></li>`).join('');
 document.getElementById('pr').innerHTML = prompts.map(([t, p], i) => `<div class="p"><header><span>${esc(t)}</span><button class="copy" type="button" id="copy-${i}" data-i="${i}">[ KOPIEREN ]</button></header><pre>${esc(p)}</pre></div>`).join('');
 document.getElementById('pr').addEventListener('click', e => {
  const b = e.target.closest('.copy');
