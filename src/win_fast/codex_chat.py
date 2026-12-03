@@ -20,16 +20,30 @@ def executable():
         package = Path(launcher).parent / 'node_modules/@openai/codex'
         for exe in package.glob('node_modules/@openai/codex-win32-*/vendor/*/bin/codex.exe'):
             return str(exe)
-    exe = shutil.which('codex.exe')
+    exe = shutil.which('codex.exe') or app_executable()
     if not exe:
-        raise FileNotFoundError('Codex CLI wurde nicht gefunden.')
+        raise FileNotFoundError('Codex wurde nicht gefunden.')
     return exe
+
+
+def app_executable():
+    root = Path(os.environ.get('LOCALAPPDATA') or Path.home() / 'AppData' / 'Local') / 'OpenAI' / 'Codex' / 'bin'
+    found = sorted(root.glob('*/codex.exe'), key=lambda path: path.stat().st_mtime, reverse=True)
+    return str(found[0]) if found else None
+
+
+def available():
+    try:
+        return bool(executable())
+    except FileNotFoundError:
+        return False
 
 
 def command(server, instructions, thread_id, image=None):
     config = {'mcp_servers.win-fast.command': server['command'],
               'mcp_servers.win-fast.args': server['args'],
               'mcp_servers.win-fast.required': True,
+              'mcp_servers.win-fast.startup_timeout_sec': 60,
               'approval_policy': 'never',
               'model_reasoning_effort': os.environ.get('WIN_FAST_DOT_CODEX_EFFORT', 'low'),
               'developer_instructions': instructions}

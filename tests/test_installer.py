@@ -128,3 +128,43 @@ def test_watch_waits_while_installing(tmp_path, monkeypatch):
     monkeypatch.setattr(setup.time, 'sleep', sleep)
     setup.watch(session, _Gone(), tmp_path)
     assert len(calls) == 5
+
+
+def _quiet_install(monkeypatch, tmp_path, claude, codex):
+    exe = tmp_path / 'win-fast.exe'
+    exe.write_text('')
+    monkeypatch.setattr(setup, 'extract', lambda target: 1)
+    monkeypatch.setattr(setup, 'ensure_uv', lambda: 'uv')
+    monkeypatch.setattr(setup, 'run', lambda *a, **k: None)
+    monkeypatch.setattr(setup, 'server_exe', lambda target: exe)
+    monkeypatch.setattr(setup, 'prompts', lambda target: tmp_path / 'KI-Prompts.md')
+    monkeypatch.setattr(setup, 'start_bibble', lambda target: 'Bibble gestartet')
+    monkeypatch.setattr(setup, 'has_claude', lambda: claude)
+    monkeypatch.setattr(setup, 'has_codex', lambda: codex)
+    events = []
+    notes = setup.install(tmp_path, connect=False, auto=False, start=True, on=lambda *e: events.append(e))
+    return notes, [e for e in events if e[1] == 7]
+
+
+def test_bibble_starts_with_only_codex(tmp_path, monkeypatch):
+    notes, seven = _quiet_install(monkeypatch, tmp_path, claude=False, codex=True)
+    assert ('info', 7, 'Bibble gestartet, mit Codex') in seven and not notes
+
+
+def test_bibble_needs_claude_or_codex(tmp_path, monkeypatch):
+    notes, seven = _quiet_install(monkeypatch, tmp_path, claude=False, codex=False)
+    assert ('skip', 7, 'Claude Code oder Codex fehlt') in seven and notes == [setup.NEEDS_AI]
+
+
+def test_codex_block_gives_win_fast_time(tmp_path):
+    block = setup.codex_block(tmp_path)
+    assert 'startup_timeout_sec = 60' in block and 'tool_timeout_sec = 300' in block
+
+
+def test_codex_app_binary_is_found(tmp_path, monkeypatch):
+    exe = tmp_path / 'OpenAI' / 'Codex' / 'bin' / 'abc' / 'codex.exe'
+    exe.parent.mkdir(parents=True)
+    exe.write_text('')
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path))
+    monkeypatch.setattr(setup, 'find', lambda *a, **k: None)
+    assert setup.codex_app() == exe and setup.has_codex()

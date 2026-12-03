@@ -131,7 +131,7 @@ def connect_claude(target):
 
 def codex_block(target):
     path = str(server_exe(target)).replace('\\', '/')
-    return f'[mcp_servers.{APP}]\ncommand = "{path}"\nargs = []\n'
+    return f'[mcp_servers.{APP}]\ncommand = "{path}"\nargs = []\nstartup_timeout_sec = 60\ntool_timeout_sec = 300\n'
 
 
 def merge_codex(text, block):
@@ -141,9 +141,22 @@ def merge_codex(text, block):
     return text.rstrip() + ('\n\n' if text.strip() else '') + block
 
 
+def codex_app():
+    root = Path(os.environ.get('LOCALAPPDATA', str(home() / 'AppData' / 'Local'))) / 'OpenAI' / 'Codex' / 'bin'
+    return next(iter(root.glob('*/codex.exe')), None)
+
+
+def has_codex():
+    return bool(find('codex') or codex_app())
+
+
+def has_claude():
+    return bool(find('claude', [home() / '.local' / 'bin' / 'claude.exe']))
+
+
 def connect_codex(target):
     config_dir = home() / '.codex'
-    if not config_dir.exists() and not find('codex'):
+    if not config_dir.exists() and not has_codex():
         return 'Codex nicht gefunden, übersprungen (Prompt in KI-Prompts.md)'
     config_dir.mkdir(exist_ok=True)
     config = config_dir / 'config.toml'
@@ -151,7 +164,7 @@ def connect_codex(target):
     if config.exists():
         shutil.copy2(config, config.with_name('config.toml.bak-win-fast'))
     config.write_text(merge_codex(text, codex_block(target)), encoding='utf-8')
-    return 'Codex verbunden (~/.codex/config.toml, Sicherung config.toml.bak-win-fast)'
+    return 'Codex verbunden (~/.codex/config.toml, wirkt nach Neustart von Codex)'
 
 
 def autostart(target):
@@ -175,7 +188,7 @@ def start_bibble(target):
     subprocess.run([str(py), '-m', 'win_fast.dot', '--stop'], cwd=target, capture_output=True, creationflags=NO_WINDOW)
     time.sleep(1.5)
     subprocess.Popen([str(py), '-m', 'win_fast.dot'], cwd=target, creationflags=NO_WINDOW | 0x00000008)
-    return 'Bibble gestartet (Punkt unten rechts, mit der Maus drüberfahren und tippen)'
+    return 'Bibble gestartet, Punkt unten rechts'
 
 
 def prompts(target):
@@ -191,7 +204,7 @@ def prompts(target):
 STEPS = ['Dateien entpacken', 'uv (Python-Paketmanager) prüfen',
          'Python-Umgebung einrichten (lädt beim ersten Mal Python und Pakete)', 'KIs verbinden', 'Autostart',
          'KI-Prompts schreiben', 'Bibble starten']
-NEEDS_CLAUDE = 'Bibble braucht Claude Code mit Anmeldung, danach startet er bei der nächsten Anmeldung.'
+NEEDS_AI = 'Bibble braucht Claude Code oder Codex mit Anmeldung, danach startet er bei der nächsten Windows-Anmeldung.'
 
 
 def install(target, connect=True, auto=True, start=True, on=lambda kind, n, text='': None):
@@ -223,11 +236,13 @@ def install(target, connect=True, auto=True, start=True, on=lambda kind, n, text
     on('step', 7)
     if not start:
         on('skip', 7)
-    elif not find('claude', [home() / '.local' / 'bin' / 'claude.exe']):
-        notes.append(NEEDS_CLAUDE)
-        on('skip', 7, 'Claude Code fehlt')
+    elif not (has_claude() or has_codex()):
+        notes.append(NEEDS_AI)
+        on('skip', 7, 'Claude Code oder Codex fehlt')
     else:
-        on('info', 7, start_bibble(target))
+        on('info', 7, start_bibble(target) + ('' if has_claude() else ', mit Codex'))
+    if connect and has_codex():
+        notes.append('Codex einmal neu starten, damit win-fast dort erscheint.')
     return notes
 
 

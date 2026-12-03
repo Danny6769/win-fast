@@ -15,6 +15,7 @@ from pathlib import Path
 
 from . import ambient, overlay, quick, steps, voice
 from .codex_chat import CodexChat
+from .codex_chat import available as codex_available
 from .mdtext import GAP, Row, md_rows
 from .steps import THINK, claude_step
 from .stepview import StatusFile, StepStrip, window_title
@@ -43,7 +44,11 @@ def selected_provider():
             return name
     except OSError:
         pass
-    return 'Claude'
+    return 'Claude' if has_claude() or not codex_available() else 'Codex'
+
+
+def has_claude():
+    return bool(shutil.which('claude')) or (Path.home() / '.local' / 'bin' / 'claude.exe').exists()
 
 CLICK_HINT = 'Klicken zum Tippen'
 NEW_CHAT = 'Neues Gespräch. Ich habe die bisherigen Aufgaben vergessen.'

@@ -127,11 +127,13 @@ footer{padding:28px 0 48px;color:var(--soft);font-size:14px;display:flex;justify
 {
 const exe = '%LOCALAPPDATA%\\Programs\\win-fast\\.venv\\Scripts\\win-fast.exe';
 const steps = [['Entpacken',''],['uv',''],['Python',''],['KIs verbinden',''],['Autostart',''],['Prompts',''],['Start','']];
+const real = 'Setze für %LOCALAPPDATA% meinen echten Ordner ein (C:\\Users\\<Name>\\AppData\\Local). ';
+const check = 'Prüfe danach, ob du die win-fast-Werkzeuge siehst, zum Beispiel indem du meine offenen Fenster auflistest.';
 const prompts = [
- ['Claude Code verbinden', `Verbinde dich mit meinem Windows-MCP-Server win-fast. Führe dafür aus:\nclaude mcp add --scope user win-fast -- "${exe}"\nPrüfe danach mit dem Werkzeug "windows", ob du meine offenen Fenster siehst.`],
- ['Codex verbinden', `Trage in meine Codex-Konfiguration (~/.codex/config.toml) diesen MCP-Server ein und behalte alles andere bei:\n\n[mcp_servers.win-fast]\ncommand = "${exe.replace(/\\/g, '/')}"\nargs = []`],
- ['Claude Desktop verbinden', `Öffne %APPDATA%\\Claude\\claude_desktop_config.json und füge unter "mcpServers" hinzu, ohne andere Einträge zu ändern:\n"win-fast": { "command": "${exe.replace(/\\/g, '\\\\')}", "args": [] }`],
- ['Andere KIs mit MCP', `Füge meinen lokalen MCP-Server win-fast hinzu. Typ: stdio. Befehl: "${exe}". Keine Argumente.`]
+ ['Claude Code verbinden', `Verbinde dich mit meinem Windows-MCP-Server win-fast. ${real}Führe dafür aus:\nclaude mcp add --scope user win-fast -- "${exe}"\n${check}`],
+ ['Codex verbinden', `Trage in meine Codex-Konfiguration (~/.codex/config.toml) diesen MCP-Server ein und behalte alles andere bei. ${real}\n\n[mcp_servers.win-fast]\ncommand = "${exe.replace(/\\/g, '/')}"\nargs = []\nstartup_timeout_sec = 60\ntool_timeout_sec = 300\n\nDie Änderung wirkt erst nach einem Neustart von Codex.`],
+ ['Claude Desktop verbinden', `Öffne %APPDATA%\\Claude\\claude_desktop_config.json und füge unter "mcpServers" hinzu, ohne andere Einträge zu ändern. ${real}Im JSON jeden Backslash doppelt schreiben:\n"win-fast": { "command": "${exe.replace(/\\/g, '\\\\')}", "args": [] }\nDanach Claude Desktop neu starten.`],
+ ['Andere KIs mit MCP', `Füge meinen lokalen MCP-Server win-fast hinzu. Typ: stdio. Befehl: "${exe}". Keine Argumente. ${real}\n${check}`]
 ];
 const esc = s => s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 document.getElementById('route').innerHTML = steps.map(([a, b], i) => `<li><i class="raise">${i + 1}</i><span><b>${esc(a)}</b>${esc(b)}</span></li>`).join('');
