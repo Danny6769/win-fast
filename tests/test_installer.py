@@ -23,3 +23,59 @@ def test_prompts_fill_in_the_server_path(tmp_path, monkeypatch):
     text = out.read_text(encoding='utf-8')
     assert '{SERVER' not in text and str(setup.server_exe(tmp_path)) in text
     assert setup.server_exe(tmp_path).as_posix() in text
+
+
+def test_session_marks_steps_done_skipped_and_failed(tmp_path):
+    session = setup.Session(tmp_path)
+    session.on('step', 1)
+    session.on('info', 1, '3 Dateien')
+    session.on('step', 2)
+    session.on('skip', 3)
+    steps = session.state()['steps']
+    assert [s['state'] for s in steps[:3]] == ['done', 'active', 'skip']
+    assert steps[0]['detail'] == '3 Dateien' and steps[2]['detail'] == 'übersprungen'
+
+
+def test_session_runs_install_and_reports_errors(tmp_path, monkeypatch):
+    def broken(target, connect, auto, start, on):
+        on('step', 1)
+        raise RuntimeError('kaputt')
+
+    monkeypatch.setattr(setup, 'install', broken)
+    session = setup.Session(tmp_path)
+    session.start({})
+    session.finished.wait(5)
+    state = session.state()
+    assert state['phase'] == 'error' and state['error'] == 'kaputt' and state['steps'][0]['state'] == 'fail'
+    session.start({})
+    assert session.state()['phase'] == 'error'
+
+
+def test_local_server_needs_the_key(tmp_path):
+    import json
+    import threading
+    import urllib.error
+    import urllib.request
+
+    session = setup.Session(tmp_path)
+    server = setup.ThreadingHTTPServer(('127.0.0.1', 0), setup.handler(session, b'<html></html>'))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f'http://127.0.0.1:{server.server_address[1]}'
+    try:
+        assert urllib.request.urlopen(f'{base}/?k={session.key}').read() == b'<html></html>'
+        for url, headers in ((f'{base}/?k=falsch', {}), (f'{base}/state', {}), (f'{base}/state', {'X-Key': 'falsch'})):
+            try:
+                urllib.request.urlopen(urllib.request.Request(url, headers=headers))
+                raise AssertionError(url)
+            except urllib.error.HTTPError as exc:
+                assert exc.code == 404
+        try:
+            urllib.request.urlopen(urllib.request.Request(f'{base}/start', data=b'{}', method='POST'))
+            raise AssertionError('start ohne Schluessel')
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 403
+        assert session.phase == 'idle'
+        ok = urllib.request.urlopen(urllib.request.Request(f'{base}/state', headers={'X-Key': session.key}))
+        assert json.loads(ok.read())['phase'] == 'idle'
+    finally:
+        server.shutdown()

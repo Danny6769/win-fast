@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bibble Setup</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3CradialGradient id='g' cx='.34' cy='.28' r='.8'%3E%3Cstop offset='.12' stop-color='%23fff'/%3E%3Cstop offset='.42' stop-color='%239aa6ff'/%3E%3Cstop offset='.78' stop-color='%233346ff'/%3E%3Cstop offset='1' stop-color='%2315209a'/%3E%3C/radialGradient%3E%3C/defs%3E%3Ccircle cx='16' cy='16' r='14' fill='url(%23g)'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f1f2f5,#1d2026);--hi:light-dark(#ffffff,#2a2e36);--sh:light-dark(#c9d0db,#121418);--ink:light-dark(#1b1f2a,#eceef3);--soft:light-dark(#5b6475,#a3abba);--blue:#3346ff;--red:#e5484d;--glass:light-dark(rgba(255,255,255,.42),rgba(40,44,54,.45));--edge:light-dark(rgba(255,255,255,.9),rgba(255,255,255,.14))}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 "Instrument Sans","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;overflow:hidden;user-select:none;-webkit-user-select:none}
+h1{font:800 30px/1.05 Manrope,"Segoe UI Variable Display","Segoe UI",sans-serif;letter-spacing:-.025em;margin:0}
+.raise{background:var(--bg);box-shadow:-8px -8px 16px var(--hi),8px 8px 18px var(--sh)}
+.well{background:var(--bg);box-shadow:inset 5px 5px 12px var(--sh),inset -5px -5px 12px var(--hi)}
+.glassy{background:var(--glass);-webkit-backdrop-filter:blur(18px) saturate(170%);backdrop-filter:blur(18px) saturate(170%);box-shadow:inset 0 1px 0 var(--edge),0 10px 26px rgba(20,30,60,.14);border:1px solid rgba(255,255,255,.35)}
+main{height:100%;display:flex;flex-direction:column;padding:26px 28px 24px;gap:22px}
+header{display:flex;align-items:center;gap:16px}
+.hollow{width:64px;height:64px;border-radius:50%;display:grid;place-items:center;flex:none}
+.bead{width:40px;height:40px;border-radius:50%;background:radial-gradient(circle at 34% 28%,#fff 0 14%,rgba(255,255,255,.55) 22%,rgba(150,162,255,.75) 46%,var(--blue) 78%,#15209a 100%);box-shadow:0 8px 18px rgba(51,70,255,.45),inset 0 -5px 8px rgba(0,0,30,.25);animation:float 3.4s ease-in-out infinite}
+@keyframes float{50%{transform:translateY(-3px)}}
+.ver{color:var(--soft);font-size:13px;margin-top:6px}
+.path{font:12.5px/1.4 ui-monospace,Consolas,monospace;color:var(--soft);padding:10px 14px;border-radius:14px;overflow-wrap:anywhere}
+.opts{display:grid;gap:12px;margin:0;padding:0;border:0}
+.opt{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 14px 12px 18px;border-radius:18px;cursor:pointer;font-weight:500}
+.opt input{position:absolute;opacity:0;pointer-events:none}
+.sw{width:50px;height:28px;border-radius:999px;position:relative;flex:none;transition:background .2s ease}
+.sw::after{content:"";position:absolute;top:4px;left:4px;width:20px;height:20px;border-radius:50%;background:var(--bg);box-shadow:-2px -2px 4px var(--hi),2px 2px 5px var(--sh);transition:transform .2s ease}
+.opt input:checked+.sw{background:var(--blue);box-shadow:inset 2px 2px 6px rgba(0,0,40,.35)}
+.opt input:checked+.sw::after{transform:translateX(22px);background:#fff;box-shadow:0 2px 5px rgba(0,0,40,.3)}
+.opt input:focus-visible+.sw{outline:2px solid var(--blue);outline-offset:3px}
+.go{margin-top:auto;display:flex;align-items:center;justify-content:center;gap:14px;min-height:60px;border:0;border-radius:999px;font:700 17px Manrope,sans-serif;color:var(--ink);cursor:pointer;transition:box-shadow .16s ease,transform .16s ease;width:100%}
+.go .ic{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;background:var(--blue);color:#fff;box-shadow:0 6px 14px rgba(51,70,255,.4)}
+.go:hover{transform:translateY(-1px)}
+.go:active{box-shadow:inset 6px 6px 12px var(--sh),inset -6px -6px 12px var(--hi);transform:none}
+.go:focus-visible{outline:2px solid var(--blue);outline-offset:4px}
+.route{list-style:none;margin:0;padding:18px 18px 18px 16px;border-radius:26px;display:grid;gap:4px;position:relative}
+.route::before{content:"";position:absolute;left:36px;top:34px;bottom:34px;width:4px;border-radius:2px;background:var(--sh);opacity:.6}
+.route li{display:grid;grid-template-columns:40px minmax(0,1fr);gap:14px;align-items:center;min-height:44px;position:relative}
+.route i{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;font:800 14px Manrope,sans-serif;font-style:normal;color:var(--soft);background:var(--bg);box-shadow:-4px -4px 8px var(--hi),4px 4px 9px var(--sh);transition:background .25s ease,color .25s ease,box-shadow .25s ease}
+.route b{display:block;font:700 14.5px Manrope,sans-serif;color:var(--soft);transition:color .25s ease}
+.route small{display:block;font-size:12.5px;color:var(--soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.route li.active i{background:var(--blue);color:#fff;box-shadow:0 0 0 6px rgba(51,70,255,.16),0 8px 18px rgba(51,70,255,.45);animation:pulse 1.4s ease-in-out infinite}
+.route li.active b,.route li.done b{color:var(--ink)}
+.route li.done i{background:radial-gradient(circle at 34% 28%,#fff 0 10%,#9aa6ff 30%,var(--blue) 72%,#1c27a8 100%);color:#fff;box-shadow:0 5px 12px rgba(51,70,255,.35)}
+.route li.skip i{box-shadow:inset 3px 3px 6px var(--sh),inset -3px -3px 6px var(--hi)}
+.route li.fail i{background:var(--red);color:#fff;box-shadow:0 6px 14px rgba(229,72,77,.4)}
+.route li.fail b,.route li.fail small{color:var(--red)}
+@keyframes pulse{50%{box-shadow:0 0 0 10px rgba(51,70,255,.08),0 8px 18px rgba(51,70,255,.45)}}
+.end{display:flex;gap:12px;margin-top:auto}
+.btn{flex:1;min-height:52px;border:0;border-radius:999px;font:700 15px Manrope,sans-serif;color:var(--ink);cursor:pointer;background:var(--bg);box-shadow:-5px -5px 10px var(--hi),5px 5px 12px var(--sh);transition:box-shadow .16s ease}
+.btn:active{box-shadow:inset 4px 4px 9px var(--sh),inset -4px -4px 9px var(--hi)}
+.btn.main{background:var(--blue);color:#fff;box-shadow:0 8px 18px rgba(51,70,255,.4)}
+.btn:focus-visible{outline:2px solid var(--blue);outline-offset:4px}
+.msg{margin:0;font-size:14px;color:var(--soft)}
+.msg.err{color:var(--red);font-weight:600}
+[hidden]{display:none!important}
+@media(prefers-reduced-motion:reduce){.bead,.route li.active i{animation:none}.go,.btn,.sw,.sw::after{transition:none}}
+</style>
+</head>
+<body>
+<main>
+<header><div class="hollow well"><div class="bead"></div></div><div><h1 id="title">Bibble installieren</h1><div class="ver">Version 0.2.0</div></div></header>
+
+<section id="setup" style="display:flex;flex-direction:column;gap:18px;flex:1">
+<div class="path well" id="path"></div>
+<fieldset class="opts">
+<label class="opt raise">Claude Code und Codex verbinden<input type="checkbox" id="connect" checked><span class="sw well"></span></label>
+<label class="opt raise">Beim Anmelden starten<input type="checkbox" id="autostart" checked><span class="sw well"></span></label>
+<label class="opt raise">Nach dem Setup starten<input type="checkbox" id="start" checked><span class="sw well"></span></label>
+</fieldset>
+<button class="go raise" id="go" type="button"><span class="ic" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2v10M4.5 8 9 12.5 13.5 8M3 16h12"/></svg></span>Installieren</button>
+</section>
+
+<section id="run" style="display:flex;flex-direction:column;gap:16px;flex:1" hidden>
+<ol class="route well" id="route"></ol>
+<p class="msg" id="msg" role="status" aria-live="polite"></p>
+<div class="end" id="end" hidden><button class="btn" id="prompts" type="button">KI-Prompts</button><button class="btn main" id="close" type="button">Fertig</button></div>
+</section>
+</main>
+<script>
+{
+const key = new URLSearchParams(location.search).get('k') || '';
+const names = ['Entpacken', 'uv', 'Python', 'KIs verbinden', 'Autostart', 'Prompts', 'Bibble starten'];
+const check = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5 6.5 11.5 12.5 5"/></svg>';
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $ = id => document.getElementById(id);
+const call = (path, body) => fetch(path, {method: body === undefined ? 'GET' : 'POST', headers: {'X-Key': key, 'Content-Type': 'application/json'}, body: body === undefined ? undefined : JSON.stringify(body)}).then(r => r.json());
+$('route').innerHTML = names.map((n, i) => `<li id="s${i}"><i>${i + 1}</i><span><b>${esc(n)}</b><small></small></span></li>`).join('');
+let timer = 0;
+const paint = st => {
+ $('path').textContent = st.target;
+ st.steps.forEach((s, i) => {
+  const li = $('s' + i);
+  li.className = s.state;
+  li.querySelector('i').innerHTML = s.state === 'done' ? check : s.state === 'fail' ? '!' : s.state === 'skip' ? '&ndash;' : String(i + 1);
+  li.querySelector('small').textContent = s.detail || '';
+ });
+ if (st.phase === 'idle') return;
+ $('setup').hidden = true;
+ $('run').hidden = false;
+ const msg = $('msg');
+ if (st.phase === 'running') { $('title').textContent = 'Bibble wird installiert'; msg.className = 'msg'; msg.textContent = ''; return; }
+ clearInterval(timer);
+ $('end').hidden = false;
+ if (st.phase === 'error') {
+  $('title').textContent = 'Setup abgebrochen';
+  msg.className = 'msg err';
+  msg.textContent = st.error;
+  $('close').textContent = 'Schließen';
+  $('prompts').hidden = true;
+ } else {
+  $('title').textContent = 'Bibble ist installiert';
+  msg.className = 'msg';
+  msg.textContent = st.notes.join(' ');
+  $('close').focus();
+ }
+};
+const poll = () => call('/state').then(paint).catch(() => {});
+$('go').addEventListener('click', () => {
+ call('/start', {connect: $('connect').checked, autostart: $('autostart').checked, start: $('start').checked}).then(paint);
+ timer = setInterval(poll, 300);
+});
+$('prompts').addEventListener('click', () => call('/prompts', {}));
+$('close').addEventListener('click', () => call('/close', {}).finally(() => window.close()));
+poll();
+}
+</script>
+</body>
+</html>

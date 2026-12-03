@@ -1,12 +1,17 @@
 import argparse
+import ctypes
 import json
 import os
 import re
 import shutil
 import subprocess
+import secrets
 import sys
+import tempfile
+import threading
 import time
 import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 APP = 'win-fast'
@@ -29,7 +34,8 @@ def step(n, total, text):
 
 
 def run(cmd, check=True, cwd=None, quiet=False):
-    result = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding='utf-8', errors='replace')
+    result = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding='utf-8', errors='replace',
+                            creationflags=NO_WINDOW)
     if not quiet and result.stdout.strip():
         say('      ' + result.stdout.strip().splitlines()[-1])
     if check and result.returncode != 0:
@@ -140,7 +146,7 @@ def autostart(target):
 
 def start_bibble(target):
     py = pythonw(target)
-    subprocess.run([str(py), '-m', 'win_fast.dot', '--stop'], cwd=target, capture_output=True)
+    subprocess.run([str(py), '-m', 'win_fast.dot', '--stop'], cwd=target, capture_output=True, creationflags=NO_WINDOW)
     time.sleep(1.5)
     subprocess.Popen([str(py), '-m', 'win_fast.dot'], cwd=target, creationflags=NO_WINDOW | 0x00000008)
     return 'Bibble gestartet (Punkt unten rechts, mit der Maus drüberfahren und tippen)'
@@ -156,74 +162,251 @@ def prompts(target):
     return out
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description='Bibble / win-fast Setup')
-    parser.add_argument('--target', type=Path, default=default_target())
-    parser.add_argument('--yes', action='store_true', help='ohne Rückfragen')
-    parser.add_argument('--no-connect', action='store_true', help='Claude Code und Codex nicht verbinden')
-    parser.add_argument('--no-autostart', action='store_true')
-    parser.add_argument('--no-start', action='store_true')
-    args = parser.parse_args(argv)
-    target = args.target.resolve()
+STEPS = ['Dateien entpacken', 'uv (Python-Paketmanager) prüfen',
+         'Python-Umgebung einrichten (lädt beim ersten Mal Python und Pakete)', 'KIs verbinden', 'Autostart',
+         'KI-Prompts schreiben', 'Bibble starten']
+NEEDS_CLAUDE = 'Bibble braucht Claude Code mit Anmeldung, danach startet er bei der nächsten Anmeldung.'
+
+
+def install(target, connect=True, auto=True, start=True, on=lambda kind, n, text='': None):
+    notes = []
+    on('step', 1)
+    on('info', 1, f'{extract(target)} Dateien')
+    on('step', 2)
+    uv = ensure_uv()
+    on('info', 2, str(uv))
+    on('step', 3)
+    run([uv, 'sync', '--no-dev', '--managed-python', '--python', PYTHON, '--directory', str(target)], quiet=True)
+    if not server_exe(target).exists():
+        raise RuntimeError('win-fast.exe wurde nicht erstellt')
+    on('info', 3, 'fertig')
+    on('step', 4)
+    if not connect:
+        on('skip', 4)
+    else:
+        for link in (connect_claude, connect_codex):
+            try:
+                on('info', 4, link(target))
+            except Exception as exc:
+                notes.append(f'{link.__name__}: {exc}')
+                on('info', 4, f'Problem: {exc}')
+    on('step', 5)
+    on('skip', 5) if not auto else on('info', 5, autostart(target))
+    on('step', 6)
+    on('info', 6, str(prompts(target)))
+    on('step', 7)
+    if not start:
+        on('skip', 7)
+    elif not find('claude', [home() / '.local' / 'bin' / 'claude.exe']):
+        notes.append(NEEDS_CLAUDE)
+        on('skip', 7, 'Claude Code fehlt')
+    else:
+        on('info', 7, start_bibble(target))
+    return notes
+
+
+def console(argv_yes, target, args):
     say('Bibble / win-fast Setup')
     say('=======================')
     say(f'Ziel: {target}')
     say('Das Setup installiert win-fast (schnelle Windows-Steuerung für KIs) und Bibble (den Punkt am Desktop).')
-    if not args.yes:
+    if not argv_yes:
         answer = input('\nJetzt installieren? [J/n] ').strip().lower()
         if answer not in ('', 'j', 'ja', 'y', 'yes'):
             say('Abgebrochen.')
             return 1
-    total = 7
-    notes = []
+
+    def on(kind, n, text=''):
+        if kind == 'step':
+            step(n, len(STEPS), STEPS[n - 1])
+        elif kind == 'skip':
+            say('      übersprungen' + (f': {text}' if text else ''))
+        elif text:
+            say('      ' + text)
+
     try:
-        step(1, total, 'Dateien entpacken')
-        say(f'      {extract(target)} Dateien')
-        step(2, total, 'uv (Python-Paketmanager) prüfen')
-        uv = ensure_uv()
-        say(f'      {uv}')
-        step(3, total, 'Python-Umgebung einrichten (lädt beim ersten Mal Python und Pakete)')
-        run([uv, 'sync', '--no-dev', '--managed-python', '--python', PYTHON, '--directory', str(target)], quiet=True)
-        if not server_exe(target).exists():
-            raise RuntimeError('win-fast.exe wurde nicht erstellt')
-        say('      fertig')
-        step(4, total, 'KIs verbinden')
-        if args.no_connect:
-            say('      übersprungen')
-        else:
-            for connect in (connect_claude, connect_codex):
-                try:
-                    say('      ' + connect(target))
-                except Exception as exc:
-                    notes.append(f'{connect.__name__}: {exc}')
-                    say(f'      Problem: {exc}')
-        step(5, total, 'Autostart')
-        say('      übersprungen' if args.no_autostart else '      ' + autostart(target))
-        step(6, total, 'KI-Prompts schreiben')
-        file = prompts(target)
-        say(f'      {file}')
-        step(7, total, 'Bibble starten')
-        if args.no_start:
-            say('      übersprungen')
-        elif not find('claude', [home() / '.local' / 'bin' / 'claude.exe']):
-            say('      Bibble braucht Claude Code (claude.ai/download) und eine Anmeldung; danach Bibble über den Autostart oder neu einloggen starten.')
-        else:
-            say('      ' + start_bibble(target))
+        notes = install(target, not args.no_connect, not args.no_autostart, not args.no_start, on)
     except Exception as exc:
         say(f'\nFehler: {exc}')
-        if not args.yes:
+        if not argv_yes:
             input('\nEnter zum Schließen ')
         return 2
     say('\nFertig.')
     for note in notes:
         say('Hinweis: ' + note)
-    if not args.yes:
-        try:
-            os.startfile(str(target / 'KI-Prompts.md'))
-        except OSError:
-            pass
+    if not argv_yes:
+        open_file(target / 'KI-Prompts.md')
         input('\nEnter zum Schließen ')
     return 0
+
+
+def open_file(path):
+    try:
+        os.startfile(str(path))
+    except OSError:
+        pass
+
+
+class Session:
+    def __init__(self, target):
+        self.target = target
+        self.key = secrets.token_urlsafe(24)
+        self.lock = threading.Lock()
+        self.phase = 'idle'
+        self.error = ''
+        self.notes = []
+        self.steps = [{'state': 'wait', 'detail': ''} for _ in STEPS]
+        self.finished = threading.Event()
+        self.proc = None
+
+    def on(self, kind, n, text=''):
+        with self.lock:
+            item = self.steps[n - 1]
+            if kind == 'step':
+                for prev in self.steps[:n - 1]:
+                    if prev['state'] in ('wait', 'active'):
+                        prev['state'] = 'done'
+                item['state'] = 'active'
+            elif kind == 'skip':
+                item['state'] = 'skip'
+                item['detail'] = text or 'übersprungen'
+            elif text:
+                item['detail'] = text
+
+    def state(self):
+        with self.lock:
+            return {'phase': self.phase, 'error': self.error, 'notes': self.notes, 'target': str(self.target),
+                    'steps': [dict(s) for s in self.steps]}
+
+    def start(self, opts):
+        with self.lock:
+            if self.phase != 'idle':
+                return
+            self.phase = 'running'
+        threading.Thread(target=self.work, args=(opts,), daemon=True).start()
+
+    def work(self, opts):
+        try:
+            notes = install(self.target, bool(opts.get('connect', True)), bool(opts.get('autostart', True)),
+                            bool(opts.get('start', True)), self.on)
+            with self.lock:
+                for item in self.steps:
+                    if item['state'] == 'active':
+                        item['state'] = 'done'
+                self.notes, self.phase = notes, 'done'
+        except Exception as exc:
+            with self.lock:
+                for item in self.steps:
+                    if item['state'] == 'active':
+                        item['state'] = 'fail'
+                self.error, self.phase = str(exc), 'error'
+        finally:
+            self.finished.set()
+
+
+def handler(session, page):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def reply(self, code, body, kind='application/json'):
+            data = body if isinstance(body, bytes) else json.dumps(body).encode('utf-8')
+            self.send_response(code)
+            self.send_header('Content-Type', kind)
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def allowed(self):
+            return secrets.compare_digest(self.headers.get('X-Key', ''), session.key)
+
+        def do_GET(self):
+            if self.path == f'/?k={session.key}':
+                return self.reply(200, page, 'text/html; charset=utf-8')
+            if self.path == '/state' and self.allowed():
+                return self.reply(200, session.state())
+            self.reply(404, {})
+
+        def do_POST(self):
+            if not self.allowed():
+                return self.reply(403, {})
+            size = int(self.headers.get('Content-Length') or 0)
+            body = json.loads(self.rfile.read(size) or b'{}') if size else {}
+            if self.path == '/start':
+                session.start(body)
+            elif self.path == '/prompts':
+                open_file(session.target / 'KI-Prompts.md')
+            elif self.path == '/close' and session.proc:
+                threading.Timer(0.8, session.proc.terminate).start()
+            self.reply(200, session.state())
+
+    return Handler
+
+
+def browser():
+    roots = [os.environ.get(k) for k in ('ProgramFiles(x86)', 'ProgramFiles', 'LOCALAPPDATA')]
+    for rel in (('Microsoft', 'Edge', 'Application', 'msedge.exe'), ('Google', 'Chrome', 'Application', 'chrome.exe')):
+        for root in roots:
+            if root and Path(root, *rel).exists():
+                return str(Path(root, *rel))
+    return find('msedge') or find('chrome')
+
+
+def window_box(width=520, height=690):
+    try:
+        user32 = ctypes.windll.user32
+        sw, sh = user32.GetSystemMetrics(0), user32.GetSystemMetrics(1)
+    except Exception:
+        return width, height, 100, 60
+    return width, min(height, sh - 80), max(0, (sw - width) // 2), max(0, (sh - min(height, sh - 80)) // 2 - 20)
+
+
+def gui(target, exe):
+    session = Session(target)
+    page = (bundle_dir() / 'ui.html').read_bytes()
+    server = ThreadingHTTPServer(('127.0.0.1', 0), handler(session, page))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f'http://127.0.0.1:{server.server_address[1]}/?k={session.key}'
+    profile = tempfile.mkdtemp(prefix='bibble-setup-')
+    w, h, x, y = window_box()
+    proc = session.proc = subprocess.Popen([exe, f'--app={url}', f'--user-data-dir={profile}', '--no-first-run',
+                             '--no-default-browser-check', '--disable-extensions', '--disable-sync',
+                             '--disable-features=Translate,msEdgeSidebarV2,msUndersideButton',
+                             f'--window-size={w},{h}', f'--window-position={x},{y}'])
+    proc.wait()
+    if session.phase == 'running':
+        session.finished.wait()
+    server.shutdown()
+    shutil.rmtree(profile, ignore_errors=True)
+    return {'done': 0, 'error': 2}.get(session.phase, 1)
+
+
+def attach_console(create=False):
+    if sys.stdout is not None:
+        return
+    kernel = ctypes.windll.kernel32
+    if kernel.AttachConsole(-1) or (create and kernel.AllocConsole()):
+        sys.stdout = open('CONOUT$', 'w', encoding='utf-8', errors='replace')
+        sys.stderr = sys.stdout
+        sys.stdin = open('CONIN$', 'r', encoding='utf-8', errors='replace')
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description='Bibble / win-fast Setup')
+    parser.add_argument('--target', type=Path, default=default_target())
+    parser.add_argument('--yes', action='store_true', help='ohne Rückfragen')
+    parser.add_argument('--console', action='store_true', help='ohne Fenster, in der Konsole')
+    parser.add_argument('--no-connect', action='store_true', help='Claude Code und Codex nicht verbinden')
+    parser.add_argument('--no-autostart', action='store_true')
+    parser.add_argument('--no-start', action='store_true')
+    args = parser.parse_args(argv)
+    target = args.target.resolve()
+    exe = None if (args.yes or args.console) else browser()
+    if exe:
+        return gui(target, exe)
+    attach_console(create=not args.yes)
+    return console(args.yes, target, args)
 
 
 if __name__ == '__main__':

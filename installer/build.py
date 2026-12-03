@@ -31,9 +31,9 @@ def main():
     zip_path = payload()
     name = f'BibbleSetup-{arch()}'
     here = Path(__file__).resolve().parent
-    cmd = [sys.executable, '-m', 'PyInstaller', '--noconfirm', '--onefile', '--console', '--name', name,
+    cmd = [sys.executable, '-m', 'PyInstaller', '--noconfirm', '--onefile', '--windowed', '--name', name,
            '--distpath', str(DIST), '--workpath', str(BUILD / 'work' / name), '--specpath', str(BUILD),
-           '--add-data', f'{zip_path};.', '--add-data', f'{here / "KI-Prompts.md"};.',
+           '--add-data', f'{zip_path};.', '--add-data', f'{here / "KI-Prompts.md"};.', '--add-data', f'{here / "ui.html"};.',
            str(here / 'bibble_setup.py')]
     subprocess.run(cmd, check=True)
     print(DIST / f'{name}.exe')
