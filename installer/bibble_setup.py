@@ -21,6 +21,19 @@ PYTHON = 'cpython-3.13-windows-x86_64-none'
 UV_INSTALL = 'irm https://astral.sh/uv/install.ps1 | iex'
 
 
+SPLASH = threading.Lock()
+
+
+def close_splash():
+    with SPLASH:
+        try:
+            import pyi_splash
+            if pyi_splash.is_alive():
+                pyi_splash.close()
+        except Exception:
+            pass
+
+
 def bundle_dir():
     return Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
 
@@ -325,6 +338,7 @@ def handler(session, page):
             if self.path == f'/?k={session.key}':
                 return self.reply(200, page, 'text/html; charset=utf-8')
             if self.path == '/state' and self.allowed():
+                close_splash()
                 return self.reply(200, session.state())
             self.reply(404, {})
 
@@ -374,7 +388,11 @@ def gui(target, exe):
                              '--no-default-browser-check', '--disable-extensions', '--disable-sync',
                              '--disable-features=Translate,msEdgeSidebarV2,msUndersideButton',
                              f'--window-size={w},{h}', f'--window-position={x},{y}'])
+    fallback = threading.Timer(25, close_splash)
+    fallback.daemon = True
+    fallback.start()
     proc.wait()
+    close_splash()
     if session.phase == 'running':
         session.finished.wait()
     server.shutdown()
@@ -405,6 +423,7 @@ def main(argv=None):
     exe = None if (args.yes or args.console) else browser()
     if exe:
         return gui(target, exe)
+    close_splash()
     attach_console(create=not args.yes)
     return console(args.yes, target, args)
 

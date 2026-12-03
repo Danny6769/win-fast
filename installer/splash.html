@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@800&family=Instrument+Sans:wght@500&display=swap" rel="stylesheet">
+<style>
+html,body{margin:0;background:transparent}
+body{width:360px;height:190px}
+.card{width:360px;height:190px;border-radius:34px;background:#f1f2f5;border:1px solid #d9dee7;display:flex;flex-direction:column;justify-content:center;gap:22px;padding:0 30px;box-sizing:border-box}
+.top{display:flex;align-items:center;gap:16px}
+.hollow{width:62px;height:62px;border-radius:50%;display:grid;place-items:center;background:#f1f2f5;box-shadow:inset 5px 5px 11px #c9d0db,inset -5px -5px 11px #fff}
+.bead{width:38px;height:38px;border-radius:50%;background:radial-gradient(circle at 34% 28%,#fff 0 14%,rgba(255,255,255,.55) 22%,rgba(150,162,255,.75) 46%,#3346ff 78%,#15209a 100%);box-shadow:0 7px 16px rgba(51,70,255,.45),inset 0 -5px 8px rgba(0,0,30,.25)}
+b{display:block;font:800 26px/1 Manrope,sans-serif;letter-spacing:-.025em;color:#1b1f2a}
+span{display:block;margin-top:6px;font:500 14px "Instrument Sans",sans-serif;color:#5b6475}
+.dots{display:flex;gap:10px;padding-left:20px}
+.dots i{width:10px;height:10px;border-radius:50%;background:#3346ff;box-shadow:0 3px 7px rgba(51,70,255,.4)}
+.dots i:nth-child(2){opacity:.55}.dots i:nth-child(3){opacity:.25}
+</style>
+</head>
+<body>
+<div class="card"><div class="top"><div class="hollow"><div class="bead"></div></div><div><b>Bibble</b><span>Setup wird geladen</span></div></div><div class="dots"><i></i><i></i><i></i></div></div>
+</body>
+</html>
