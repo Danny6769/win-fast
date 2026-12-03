@@ -1,3 +1,4 @@
+import sysconfig
 import subprocess
 import sys
 import zipfile
@@ -22,15 +23,20 @@ def payload():
     return out
 
 
+def arch():
+    return {'win-amd64': 'x64', 'win-arm64': 'arm64'}.get(sysconfig.get_platform(), sysconfig.get_platform())
+
+
 def main():
     zip_path = payload()
+    name = f'BibbleSetup-{arch()}'
     here = Path(__file__).resolve().parent
-    cmd = [sys.executable, '-m', 'PyInstaller', '--noconfirm', '--onefile', '--console', '--name', 'BibbleSetup',
-           '--distpath', str(DIST), '--workpath', str(BUILD / 'work'), '--specpath', str(BUILD),
+    cmd = [sys.executable, '-m', 'PyInstaller', '--noconfirm', '--onefile', '--console', '--name', name,
+           '--distpath', str(DIST), '--workpath', str(BUILD / 'work' / name), '--specpath', str(BUILD),
            '--add-data', f'{zip_path};.', '--add-data', f'{here / "KI-Prompts.md"};.',
            str(here / 'bibble_setup.py')]
     subprocess.run(cmd, check=True)
-    print(DIST / 'BibbleSetup.exe')
+    print(DIST / f'{name}.exe')
 
 
 if __name__ == '__main__':

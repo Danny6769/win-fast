@@ -57,4 +57,4 @@ Du steuerst meinen Windows-Desktop mit dem MCP-Server win-fast. Arbeite wie ein 
 
 ## Bibble
 
-Bibble ist der Punkt unten rechts. Maus drüber, Aufgabe tippen, Enter. Einfache Befehle wie „öffne Rechner und rechne 12+23 aus“ macht er sofort selbst, alles andere gibt er an Claude oder Codex weiter. Bibble braucht Claude Code mit Anmeldung.
+Bibble ist der Punkt unten rechts. Maus drüber, Aufgabe tippen, Enter. Einfache Befehle macht er sofort selbst, alles andere gibt er an Claude oder Codex weiter. Bibble braucht Claude Code mit Anmeldung.
