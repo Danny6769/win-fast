@@ -3,8 +3,10 @@ import ctypes
 import io
 import json
 import os
+import time
 from ctypes import wintypes
 
+from . import glass
 from .overlay import BITMAPINFOHEADER, BLENDFUNCTION, COLORS, DESKTOP_CLASS, SS, WNDCLASSEXW, ease_out_back
 from .steps import THINK, server_step
 
@@ -252,6 +254,9 @@ class StepStrip:
         u32.FindWindowExW.restype = wintypes.HWND
         u32.IsWindowVisible.argtypes = [wintypes.HWND]
         self.setup(s)
+        self.backdrop = glass.Backdrop(every=0.3) if glass.ENABLED else None
+        self.paint_pos = None
+        self.settled = True
         self.step = None
         self.layer = self.prev = None
         self.shown_card = self.prev_card = None
@@ -436,6 +441,14 @@ class StepStrip:
             animating = True
         animating = animating or t < 1 or r < 1
         key = (id(self.layer), id(self.prev), id(self.shown_card), id(self.prev_card), round(self.width), round(r, 3))
+        self.paint_pos, self.settled = pos, t >= 1
+        backdrop = getattr(self, 'backdrop', None)
+        if backdrop is not None and self.visible and now - backdrop.t >= backdrop.every:
+            try:
+                if backdrop.refresh(self._glass_box(pos), now):
+                    self.key = None
+            except Exception:
+                pass
         if key != self.key:
             self.key = key
             self._paint(r)
@@ -460,15 +473,36 @@ class StepStrip:
         self.pos = ((width - self.W) // 2, self.top + self.below)
         return self.pos
 
+    def _glass_box(self, pos):
+        return (pos[0], pos[1], self.W, self.h1 + round(12 * self.s))
+
+    def _glass(self):
+        backdrop, pos = getattr(self, 'backdrop', None), getattr(self, 'paint_pos', None)
+        if backdrop is None or pos is None:
+            return None
+        try:
+            return backdrop.get(self._glass_box(pos), time.monotonic())
+        except Exception:
+            return None
+
     def _paint(self, r):
         from PIL import Image
         h, half = self.h1, self.half
         w = max(2 * half + 1, round(self.width))
         img = Image.new('RGBA', (self.W, self.H), (0, 0, 0, 0))
         x0 = (self.W - w) // 2
-        img.paste(self.cap_l, (x0, 0))
-        img.paste(self.mid.resize((w - 2 * half, h)), (x0 + half, 0))
-        img.paste(self.cap_r, (x0 + w - half, 0))
+        bg = self._glass()
+        pane = None
+        if bg is not None:
+            dark = glass.readable(bg[:h, x0:x0 + w], base=0.55, most=0.8)
+            pane, at = glass.pane(bg, x0, 0, x0 + w, h, h / 2, amount=dark, shadow=0.3, spread=2 * self.s,
+                                  refract=getattr(self, 'settled', True), version=self.backdrop.version)
+        if pane is not None:
+            img.alpha_composite(pane, at)
+        else:
+            img.paste(self.cap_l, (x0, 0))
+            img.paste(self.mid.resize((w - 2 * half, h)), (x0 + half, 0))
+            img.paste(self.cap_r, (x0 + w - half, 0))
         clip = max(0, w - round(4 * self.s))
         old = 1 - ease(min(1.0, r * 1.7))
         new = ease(max(0.0, (r - 0.35) / 0.65))

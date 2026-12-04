@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bibble in Liquid Glass</title>
+<style>
+:root{--ink:#f4f5f7;--soft:rgba(244,245,247,.62);--red:#ff6b6b}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:#0a0c10;color:var(--ink);font:15px/1.5 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
+.page{max-width:1240px;margin:0 auto;padding:44px max(3vw,16px) 64px}
+h1{font:700 clamp(30px,4vw,48px)/1 "Segoe UI Variable Display","Segoe UI",sans-serif;letter-spacing:-.03em;margin:0 0 10px}
+.lede{color:var(--soft);margin:0 0 34px;max-width:60ch}
+section.state{margin:0 0 56px}
+h2{font:700 18px "Segoe UI Variable Display","Segoe UI",sans-serif;margin:0 0 12px}
+.frame{position:relative;width:100%;overflow:hidden;border-radius:14px;box-shadow:0 0 0 1px rgba(255,255,255,.08),0 20px 60px rgba(0,0,0,.5);background:#000}
+.near{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;margin-top:14px}
+.lab{position:absolute;left:10px;top:8px;z-index:3;font:600 11.5px "Segoe UI",sans-serif;color:var(--soft);background:rgba(0,0,0,.5);padding:2px 8px;border-radius:999px}
+.view{position:absolute;left:0;top:0;transform-origin:0 0;overflow:hidden}
+.view canvas{position:absolute;left:0;top:0}
+.layer{position:absolute;width:1280px;height:800px;pointer-events:none}
+.abs{position:absolute}
+.strip{display:flex;align-items:center;justify-content:center;gap:6px;font:600 12.5px/1 "Segoe UI",sans-serif;color:#fff;text-shadow:0 0 2px rgba(0,0,0,.6),0 1px 6px rgba(0,0,0,.55);white-space:nowrap}
+.strip small{font:400 11px "Segoe UI",sans-serif;color:var(--soft)}
+.strip.err span{color:var(--red)}
+.ic{width:14px;height:14px;display:grid;place-items:center}
+.bar{display:flex;align-items:center;gap:10px;padding:0 14px 0 14px;font:400 14px "Segoe UI",sans-serif;color:#fff;text-shadow:0 1px 4px rgba(0,0,0,.45)}
+.prov{width:14px;height:14px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#ffd9c9,#d97757 70%);box-shadow:0 0 8px rgba(217,119,87,.7);flex:none}
+.bar .txt{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bubble{padding:12px 14px;color:#fff;text-shadow:0 1px 4px rgba(0,0,0,.45)}
+.bubble small{display:block;font:600 11px "Segoe UI",sans-serif;color:var(--soft);margin-bottom:2px}
+.bubble p{margin:0;font:400 14px/20px "Segoe UI",sans-serif}
+.mark{border-radius:23px;border:2px solid #fff;box-shadow:0 0 0 1.5px rgba(15,25,50,.7),0 0 14px rgba(60,120,255,.45)}
+.cursor{filter:drop-shadow(0 2px 4px rgba(0,0,0,.45))}
+.note{color:var(--soft);font-size:13px}
+</style>
+</head>
+<body>
+<div class="page">
+<h1>Bibble in Liquid Glass</h1>
+<p class="lede">Originalgröße und Formen wie heute, nur aus Glas. Oben in der Mitte die Schritt-Anzeige mit dem Klick, unten rechts Bibble. In Ruhe klares Glas, Farbe nur beim Arbeiten.</p>
+
+<section class="state" data-id="idle">
+<h2>Ruhe</h2>
+<div class="frame" data-r="full" style="aspect-ratio:16/10"><span class="lab">Bildschirm, Originalgröße</span></div>
+<div class="near">
+<div class="frame" data-r="corner" style="aspect-ratio:240/60"><span class="lab">Unten rechts, vergrößert</span></div>
+</div>
+</section>
+
+<section class="state" data-id="work">
+<h2>Arbeitet</h2>
+<div class="frame" data-r="full" style="aspect-ratio:16/10"><span class="lab">Bildschirm, Originalgröße</span></div>
+<div class="near">
+<div class="frame" data-r="top" style="aspect-ratio:300/40"><span class="lab">Oben, vergrößert</span></div>
+<div class="frame" data-r="corner" style="aspect-ratio:240/60"><span class="lab">Unten rechts, vergrößert</span></div>
+</div>
+</section>
+
+<section class="state" data-id="open">
+<h2>Wiederholt, Bibble offen</h2>
+<div class="frame" data-r="full" style="aspect-ratio:16/10"><span class="lab">Bildschirm, Originalgröße</span></div>
+<div class="near">
+<div class="frame" data-r="top" style="aspect-ratio:300/40"><span class="lab">Oben, vergrößert</span></div>
+<div class="frame" data-r="open" style="aspect-ratio:410/136"><span class="lab">Unten rechts, vergrößert</span></div>
+</div>
+</section>
+
+<p class="note">Glas und Brechung entstehen live im Browser (WebGL). Inhalte sind Beispiele.</p>
+</div>
+
+<script>
+{
+const DPR = 4, W = 1280 * DPR, H = 800 * DPR;
+const REGIONS = {full:{x:0,y:0,w:1280,h:800}, top:{x:490,y:0,w:300,h:40}, corner:{x:1040,y:696,w:240,h:60}, open:{x:870,y:612,w:410,h:136}};
+const VS = `#version 300 es
+in vec2 a; void main(){ gl_Position = vec4(a,0.,1.); }`;
+const FS = `#version 300 es
+precision highp float;
+#define MAXS 6
+uniform sampler2D u_bg;
+uniform vec2 u_res;
+uniform int u_n;
+uniform vec2 u_c[MAXS], u_h[MAXS];
+uniform float u_r[MAXS], u_tint[MAXS];
+uniform vec3 u_tc[MAXS];
+uniform float u_bezel, u_thick, u_ior, u_rim, u_shadow;
+out vec4 o;
+float sdBox(vec2 p, vec2 b, float r){ vec2 q = abs(p) - b + r; return min(max(q.x,q.y),0.) + length(max(q,0.)) - r; }
+float prof (float t){ float a = 1.-t; return pow(max(1.-a*a*a*a,1e-4), .25); }
+float dprof(float t){ t = clamp(t,.003,1.); float a = 1.-t; return a*a*a*pow(max(1.-a*a*a*a,1e-4), -.75); }
+void main(){
+  vec2 px = vec2(gl_FragCoord.x, u_res.y - gl_FragCoord.y);
+  vec3 col = texture(u_bg, px/u_res).rgb;
+  int k = 0; float bd = 1e9;
+  for (int i=0;i<MAXS;i++){ if (i >= u_n) break; float di = sdBox(px - u_c[i], u_h[i], u_r[i]); if (di < bd) { k = i; bd = di; } }
+  vec2 c = u_c[k], hh = u_h[k]; float rr = u_r[k], tint = u_tint[k]; vec3 tc = u_tc[k];
+  vec2 p = px - c;
+  float d = sdBox(p, hh, rr), mh = min(hh.x, hh.y);
+  if (d > 0.) col *= 1. - u_shadow*exp(-d/(.6*mh));
+  if (d < 2.){
+    float bezel = max(2., u_bezel*mh), thick = u_thick*mh;
+    vec2 e = vec2(1.,0.);
+    vec2 g = vec2(sdBox(p+e.xy,hh,rr)-sdBox(p-e.xy,hh,rr), sdBox(p+e.yx,hh,rr)-sdBox(p-e.yx,hh,rr));
+    float gn = length(g); g = gn>1e-4 ? g/gn : vec2(0.,-1.);
+    float depth = max(-d,0.), t = clamp(depth/bezel,0.,1.), Hh = prof(t);
+    vec3 N = normalize(vec3(g*thick/bezel*dprof(t), 1.));
+    vec3 r = refract(vec3(0.,0.,-1.), N, 1./u_ior);
+    vec2 off = r.xy/max(-r.z,.1)*thick*(.3 + Hh);
+    vec2 uv = (c + p + off)/u_res;
+    vec3 gcol = texture(u_bg, uv).rgb;
+    gcol = mix(gcol, tc, tint);
+    gcol += tc*.18*(1.-t)*step(.3, dot(tc, vec3(1.)));
+    vec2 L = normalize(vec2(-.55,-.8));
+    float fc = dot(g,L), bm = smoothstep(bezel*.6, 0., depth);
+    col = mix(col, gcol, smoothstep(.7,-.7,d));
+  }
+  o = vec4(col,1.);
+}`;
+
+function wallpaper(g){
+  const s = DPR;
+  const bg = g.createLinearGradient(0,0,W,H); bg.addColorStop(0,'#0e2545'); bg.addColorStop(.55,'#14405f'); bg.addColorStop(1,'#0b1c31'); g.fillStyle = bg; g.fillRect(0,0,W,H);
+  const blob = (x,y,r,c) => { const gr = g.createRadialGradient(x*s,y*s,0,x*s,y*s,r*s); gr.addColorStop(0,c); gr.addColorStop(1,'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(0,0,W,H); };
+  blob(1080,640,420,'rgba(90,200,215,.5)'); blob(240,120,460,'rgba(80,120,230,.45)');
+  g.save(); g.globalAlpha = .5;
+  for (let i=0;i<9;i++){ g.strokeStyle = `rgba(220,240,255,${.06 + i*.012})`; g.lineWidth = (1.2 + i*.25)*s; g.beginPath();
+    g.moveTo(-40*s,(560 + i*26)*s); g.bezierCurveTo(380*s,(380 + i*30)*s, 820*s,(820 - i*14)*s, 1320*s,(520 + i*24)*s); g.stroke(); }
+  g.restore();
+}
+
+function win(g, x, y, w, h, title, light){
+  const s = DPR; x*=s; y*=s; w*=s; h*=s;
+  g.save(); g.shadowColor = 'rgba(0,0,0,.4)'; g.shadowBlur = 30*s; g.shadowOffsetY = 10*s;
+  g.fillStyle = light ? '#f7f7f8' : '#15161b'; g.beginPath(); g.roundRect(x,y,w,h,8*s); g.fill(); g.restore();
+  g.save(); g.beginPath(); g.roundRect(x,y,w,h,8*s); g.clip();
+  g.fillStyle = light ? '#ececef' : '#1f2027'; g.fillRect(x,y,w,32*s);
+  g.fillStyle = light ? '#3a3d46' : '#c9cad2'; g.font = `600 ${12*s}px "Segoe UI",sans-serif`; g.textBaseline = 'middle'; g.fillText(title, x+14*s, y+16*s);
+  g.restore(); return [x,y,w,h];
+}
+
+function editor(g, X, Y, Wd, Ht){
+  const [x,y,w,h] = win(g, X, Y, Wd, Ht, 'bibble.py  ·  Editor', false), s = DPR;
+  g.save(); g.beginPath(); g.roundRect(x,y,w,h,8*s); g.clip();
+  g.fillStyle = '#101116'; g.fillRect(x, y+32*s, 44*s, h);
+  const cols = ['#c792ea','#82aaff','#f78c6c','#c3e88d','#89ddff','#ffcb6b','#e6e6e6'];
+  let seed = 5; const r = () => (seed = (seed*16807) % 2147483647) / 2147483647;
+  for (let i=0;i<Math.floor((h/s-46)/21);i++){
+    const ly = y + (50 + i*21)*s;
+    g.fillStyle = '#4b4e5c'; g.font = `500 ${10.5*s}px Consolas,monospace`; g.textBaseline = 'middle'; g.fillText(String(i+1).padStart(2,' '), x+13*s, ly);
+    let lx = x + (58 + (i%5===0?0:(i%3)*20))*s;
+    for (let k=0, n=1+Math.floor(r()*4); k<n; k++){ const len = (22 + r()*100)*s; if (lx + len > x + w - 18*s) break; g.fillStyle = cols[Math.floor(r()*cols.length)]; g.globalAlpha = .85; g.beginPath(); g.roundRect(lx, ly-3.5*s, len, 7*s, 3.5*s); g.fill(); lx += len + 9*s; }
+    g.globalAlpha = 1;
+  }
+  g.restore();
+}
+
+function chat(g, X, Y, Wd, Ht){
+  const [x,y,w,h] = win(g, X, Y, Wd, Ht, 'Chat  ·  Lea', true), s = DPR;
+  g.save(); g.beginPath(); g.roundRect(x,y,w,h,8*s); g.clip();
+  const side = 160*s;
+  g.fillStyle = '#ffffff'; g.fillRect(x, y+32*s, side, h); g.fillStyle = '#e4e4e8'; g.fillRect(x+side, y+32*s, 1*s, h);
+  [['Lea','#ff7a59','bis gleich'],['Jonas','#4d7cff','ok, danke'],['Mia','#2bb673','Foto'],['Team','#8a63ff','Meeting 15 Uhr']].forEach(([n,c,t],i) => { const py = y + (62 + i*54)*s;
+    if (i===0){ g.fillStyle = '#e9efff'; g.fillRect(x, py-24*s, side, 50*s); }
+    g.fillStyle = c; g.beginPath(); g.arc(x+28*s, py, 15*s, 0, Math.PI*2); g.fill();
+    g.fillStyle = '#20232b'; g.font = `600 ${12.5*s}px "Segoe UI",sans-serif`; g.textBaseline = 'middle'; g.fillText(n, x+52*s, py-7*s);
+    g.fillStyle = '#8a8d96'; g.font = `500 ${11*s}px "Segoe UI",sans-serif`; g.fillText(t, x+52*s, py+9*s); });
+  const cx = x + side + 20*s, cw = w - side - 40*s;
+  [[0,'Bist du schon unterwegs?'],[1,'Gleich, packe noch'],[0,'Wir fangen um 8 an'],[1,'Alles klar']].forEach(([me,t],i) => { const my = y + (70 + i*54)*s; g.font = `500 ${13*s}px "Segoe UI",sans-serif`; const tw = g.measureText(t).width + 26*s;
+    const bx = me ? cx + cw - tw : cx; g.fillStyle = me ? '#d9f7e5' : '#eef0f4'; g.beginPath(); g.roundRect(bx, my-17*s, tw, 34*s, 13*s); g.fill();
+    g.fillStyle = '#1d2027'; g.textBaseline = 'middle'; g.fillText(t, bx+13*s, my); });
+  const iy = y + h - 54*s;
+  g.fillStyle = '#ffffff'; g.beginPath(); g.roundRect(cx, iy, cw - 104*s, 38*s, 19*s); g.fill(); g.strokeStyle = '#d6d8de'; g.lineWidth = 1*s; g.stroke();
+  g.fillStyle = '#1d2027'; g.font = `500 ${13*s}px "Segoe UI",sans-serif`; g.fillText('Komme 10 Minuten später', cx+15*s, iy+19*s);
+  const bx = cx + cw - 92*s, bw = 92*s, bh = 38*s;
+  g.fillStyle = '#2f6bff'; g.beginPath(); g.roundRect(bx, iy, bw, bh, 19*s); g.fill();
+  g.fillStyle = '#ffffff'; g.font = `700 ${13.5*s}px "Segoe UI",sans-serif`; g.textAlign = 'center'; g.fillText('Senden', bx+bw/2, iy+bh/2); g.textAlign = 'left';
+  g.restore();
+  return {x:(bx+bw/2)/s, y:(iy+bh/2)/s, w:bw/s, h:bh/s};
+}
+
+function taskbar(g){
+  const s = DPR, y = 752*s;
+  g.fillStyle = 'rgba(14,16,22,.92)'; g.fillRect(0, y, W, 48*s); g.fillStyle = 'rgba(255,255,255,.08)'; g.fillRect(0, y, W, 1*s);
+  ['#4d7cff','#ffb020','#2bb673','#e6e6e6','#8a63ff','#ff7a59'].forEach((c,i) => { const cx = (640 + (i-2.5)*46)*s; g.fillStyle = c; g.globalAlpha = .9; g.beginPath(); g.roundRect(cx-13*s, y+11*s, 26*s, 26*s, 7*s); g.fill(); g.globalAlpha = 1; });
+  g.fillStyle = '#c9cad2'; g.font = `500 ${12*s}px "Segoe UI",sans-serif`; g.textAlign = 'right'; g.textBaseline = 'middle'; g.fillText('09:41', W-20*s, y+24*s); g.textAlign = 'left';
+}
+
+function glow(g, x, y, rx, ry, c){
+  const s = DPR; g.save(); g.translate(x*s, y*s); g.scale(1, ry/rx);
+  const gr = g.createRadialGradient(0,0,0,0,0,rx*s); gr.addColorStop(0,c); gr.addColorStop(1,'rgba(0,0,0,0)');
+  g.fillStyle = gr; g.beginPath(); g.arc(0,0,rx*s,0,Math.PI*2); g.fill(); g.restore();
+}
+
+function backdrop(state){
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  wallpaper(g);
+  editor(g, 24, 22, 600, 640);
+  const target = chat(g, 644, 22, 612, 620);
+  taskbar(g);
+  return {canvas: c, target};
+}
+
+const CLICK = '<span class="ic"><svg width="13" height="13" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 6.5v9.2l2.4-2.2 1.7 3.8 1.6-.7-1.7-3.7H14z"/><path d="M4.5 2.8l.8 1.4M2.4 5.3l1.5.6"/></svg></span>';
+const MIC = '<svg width="15" height="15" viewBox="0 0 18 18" fill="none" stroke="rgba(255,255,255,.8)" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><rect x="6.5" y="2" width="5" height="9" rx="2.5"/><path d="M4 8.5a5 5 0 0 0 10 0M9 13.5V16"/></svg>';
+const CURSOR = (x, y) => `<svg class="abs cursor" style="left:${x}px;top:${y}px" width="15" height="22" viewBox="0 0 14 21" aria-hidden="true"><path d="M1 1v16.5l4.4-3.9 3 6.7 2.9-1.3-3-6.5h5.2z" fill="#111" stroke="#fff" stroke-width="1.3" stroke-linejoin="round"/></svg>`;
+
+const STATES = {
+  idle: {
+    shapes: [{x:1251, y:729.5, w:26, h:13, r:6.5, tint:0}],
+    html: t => '',
+  },
+  work: {
+    shapes: [{x:640, y:17, w:206, h:28, r:14, tint:.32}, {x:1251, y:729.5, w:26, h:13, r:6.5, tint:.62, tc:[.19,.82,.35]}],
+    html: t => `<div class="abs strip" style="left:537px;top:3px;width:206px;height:28px">${CLICK}<span>Klick auf Senden</span><small>1 s</small></div>
+<div class="abs mark" style="left:${t.x - t.w/2 - 4}px;top:${t.y - t.h/2 - 4}px;width:${t.w + 8}px;height:${t.h + 8}px"></div>${CURSOR(t.x + 6, t.y + 4)}`,
+  },
+  open: {
+    shapes: [{x:640, y:17, w:268, h:28, r:14, tint:.32}, {x:1074, y:715, w:380, h:42, r:21, tint:.3}, {x:1074, y:656, w:380, h:52, r:18, tint:.32}],
+    html: t => `<div class="abs strip err" style="left:506px;top:3px;width:268px;height:28px">${CLICK}<span>nochmal: Klick auf Senden</span><small>3 s</small></div>
+<div class="abs bubble" style="left:884px;top:630px;width:380px;height:52px"><small>Claude</small><p>Der Knopf hat nicht reagiert, ich klicke nochmal.</p></div>
+<div class="abs bar" style="left:884px;top:694px;width:380px;height:42px"><span class="prov"></span><span class="txt">schreib Lea: komme 10 Minuten später</span>${MIC}</div>`,
+  },
+};
+
+function render(state){
+  const {canvas, target} = backdrop(state);
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const gl = cv.getContext('webgl2', {antialias:false, alpha:false, preserveDrawingBuffer:true});
+  const list = STATES[state].shapes;
+  if (!gl) return {img: canvas, target};
+  const sh = (t, src) => { const x = gl.createShader(t); gl.shaderSource(x,src); gl.compileShader(x); if (!gl.getShaderParameter(x,gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(x)); return x; };
+  const prog = gl.createProgram(); gl.attachShader(prog, sh(gl.VERTEX_SHADER,VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER,FS)); gl.linkProgram(prog); gl.useProgram(prog);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,3,-1,-1,3]), gl.STATIC_DRAW);
+  const al = gl.getAttribLocation(prog,'a'); gl.enableVertexAttribArray(al); gl.vertexAttribPointer(al,2,gl.FLOAT,false,0,0);
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,canvas); gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  const u = n => gl.getUniformLocation(prog, n);
+  const arr = (f, k) => { const a = new Float32Array(6*k); list.forEach((sp,i) => f(sp).forEach((v,j) => a[i*k+j] = v)); return a; };
+  gl.uniform1i(u('u_bg'),0); gl.uniform2f(u('u_res'),W,H); gl.uniform1i(u('u_n'), list.length);
+  gl.uniform2fv(u('u_c'), arr(sp => [sp.x*DPR, sp.y*DPR], 2));
+  gl.uniform2fv(u('u_h'), arr(sp => [sp.w/2*DPR, sp.h/2*DPR], 2));
+  gl.uniform1fv(u('u_r'), arr(sp => [sp.r*DPR], 1));
+  gl.uniform1fv(u('u_tint'), arr(sp => [sp.tint], 1));
+  gl.uniform3fv(u('u_tc'), arr(sp => sp.tc || [.02,.025,.035], 3));
+  gl.uniform1f(u('u_bezel'), 1.0); gl.uniform1f(u('u_thick'), .7); gl.uniform1f(u('u_ior'), 1.5); gl.uniform1f(u('u_rim'), .55); gl.uniform1f(u('u_shadow'), .35);
+  gl.viewport(0,0,W,H); gl.drawArrays(gl.TRIANGLES,0,3);
+  return {img: cv, target};
+}
+
+function view(frame, region, img, html){
+  const v = document.createElement('div'); v.className = 'view'; v.style.width = region.w + 'px'; v.style.height = region.h + 'px';
+  const scale = region.w === 1280 ? 1.5 : DPR;
+  const c = document.createElement('canvas'); c.width = Math.round(region.w*scale); c.height = Math.round(region.h*scale); c.style.width = region.w + 'px'; c.style.height = region.h + 'px';
+  c.getContext('2d').drawImage(img, region.x*DPR, region.y*DPR, region.w*DPR, region.h*DPR, 0, 0, c.width, c.height);
+  const l = document.createElement('div'); l.className = 'layer'; l.style.left = -region.x + 'px'; l.style.top = -region.y + 'px'; l.innerHTML = html;
+  v.append(c, l); frame.append(v); v.dataset.w = region.w;
+}
+
+document.querySelectorAll('section.state').forEach(sec => {
+  const id = sec.dataset.id, {img, target} = render(id), html = STATES[id].html(target);
+  sec.querySelectorAll('.frame').forEach(f => view(f, REGIONS[f.dataset.r], img, html));
+});
+const fit = () => document.querySelectorAll('.view').forEach(v => { v.style.transform = `scale(${v.parentElement.clientWidth / +v.dataset.w})`; });
+addEventListener('resize', fit); fit();
+}
+</script>
+</body>
+</html>

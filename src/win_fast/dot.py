@@ -13,7 +13,7 @@ from collections import namedtuple
 from ctypes import wintypes
 from pathlib import Path
 
-from . import ambient, overlay, quick, steps, voice
+from . import ambient, glass, overlay, quick, steps, voice
 from .codex_chat import CodexChat
 from .codex_chat import available as codex_available
 from .mdtext import GAP, Row, md_rows
@@ -135,6 +135,8 @@ SCROLL_EASE = 14.0
 SCROLL_FADE = 8
 VOICE = voice.available() and os.environ.get('WIN_FAST_VOICE', '0') == '1'
 PROVIDER_COLORS = {'Claude': (217, 119, 87), 'Codex': (64, 140, 255)}
+PILL_TINT = {'working': ((48, 209, 88), 0.5), 'waiting': ((255, 159, 10), 0.5), 'done': ((48, 209, 88), 0.42),
+             'error': ((255, 69, 58), 0.5)}
 ANSWER_WAIT = 0.5
 GRACE = 0.3
 LINGER = 0.5
@@ -1248,7 +1250,9 @@ class Dot:
         self.bubble_key = None
         self.bubble_lines = []
         self.scroll_y = self.scroll_goal = 0.0
-        self.bubble_text = self.bubble_back = self.bubble_fade = None
+        self.bubble_text = self.bubble_back = self.bubble_fade = self.bubble_plate = None
+        self.backdrop = glass.Backdrop()
+        self.glass_t = 0.0
         self.visible = True
         self.blocked = False
         self.focused = False
@@ -1311,6 +1315,9 @@ class Dot:
         x, y = self.right - self.w0 - self.pad, self.bottom - self.h0 - self.pad
         self.hwnd = u32.CreateWindowExW(0x80000 | 0x8 | 0x80, CLASS, 'win-fast dot', 0x80000000, x, y,
                                         self.small.w, self.small.h, None, None, hinst, None)
+        if glass.ENABLED:
+            u32.SetWindowDisplayAffinity.argtypes = [wintypes.HWND, wintypes.DWORD]
+            u32.SetWindowDisplayAffinity(self.hwnd, 0x11)
         self.edit = u32.CreateWindowExW(0, 'EDIT', '', 0x40000000 | 0x10000000 | 0x0080, -16, -16, 4, 4,
                                         self.hwnd, None, hinst, None)
         u32.SendMessageW(self.edit, 0x00C5, MAX_TEXT, 0)
@@ -1871,6 +1878,13 @@ class Dot:
             self.dirty = True
         shaking = self.shake_t is not None and now - self.shake_t < 0.45
         spinning = status == 'working'
+        if glass.ENABLED and self.visible and now - self.glass_t >= 0.25 and getattr(self, 'surf', None) is not None:
+            self.glass_t = now
+            try:
+                if self.backdrop.refresh(self._surface_box(self.surf), now):
+                    self.dirty = True
+            except Exception as exc:
+                note(f'glass refresh failed: {exc}')
         if self.visible and (moving or fading or bubbling or scaling or shaking or spinning or scrolling or self.dirty):
             self._render(now, status)
             self.dirty = False
@@ -1907,7 +1921,11 @@ class Dot:
         mine = self.bubble_lines[0].kind == 'user'
         ImageDraw.Draw(back).rounded_rectangle(
             [0, 0, self.we * ss - 1, h * ss - 1], radius=18 * u, fill=(8, 8, 10, 238) if mine else (0, 0, 0, 245),
-            outline=(255, 255, 255, 225) if mine else None, width=max(1, round(1.3 * u)) if mine else 0)
+            outline=None if glass.ENABLED else (255, 255, 255, 225) if mine else None,
+            width=0 if glass.ENABLED or not mine else max(1, round(1.3 * u)))
+        self.bubble_plate = back.reduce(ss)
+        if glass.ENABLED:
+            back = Image.new('RGBA', back.size, (0, 0, 0, 0))
         text = Image.new('RGBA', (self.we * ss, total * ss), (0, 0, 0, 0))
         d = ImageDraw.Draw(text)
         left, right = self.bpad * ss, (self.we - self.bpad) * ss
@@ -2007,6 +2025,12 @@ class Dot:
         x0, y0 = (W - 2 * hw) / 2, (H - 2 * hh) / 2
         x1, y1 = W - x0, H - y0
         layer = Image.new('RGBA', (W, H), (0, 0, 0, 0))
+        if glass.ENABLED:
+            if mix > 0:
+                base = (tint or (240, 240, 244)) if status in ('idle', 'working') else COLORS.get(status, (240, 240, 244))
+                ImageDraw.Draw(layer).rounded_rectangle([x0, y0, x1, y1], radius=hh,
+                                                        fill=tuple(base) + (round(255 * min(1.0, mix)),))
+            return layer
         rim = 1.6 * u
         ImageDraw.Draw(layer).rounded_rectangle([x0 - rim, y0 - rim, x1 + rim, y1 + rim], radius=hh + rim,
                                                 fill=(0, 0, 0, 170))
@@ -2058,13 +2082,15 @@ class Dot:
                                    (h - self.pad) * ss + (ch - self.h0 * ss) / 2 * (1 - k),
                                    cw, ch, self.we * ss, self.he * ss)
         ph = y1 - y0
-        if w == self.small.w:
-            ImageDraw.Draw(img).rounded_rectangle([x0, y0 + 1.5 * u, x1, y1 + 1.5 * u], radius=ph / 2,
-                                                  fill=(0, 0, 0, 130))
-            img = img.filter(ImageFilter.GaussianBlur(2.0 * u))
-        d = ImageDraw.Draw(img)
-        d.rounded_rectangle([x0, y0, x1, y1], radius=ph / 2, fill=(10, 10, 12, round(238 + 17 * shut)),
-                            outline=(255, 255, 255, round(32 + 76 * shut)), width=max(1, round(u * 0.8)))
+        bg = self._backdrop(self.small, now) if w == self.small.w else None
+        if bg is None:
+            if w == self.small.w:
+                ImageDraw.Draw(img).rounded_rectangle([x0, y0 + 1.5 * u, x1, y1 + 1.5 * u], radius=ph / 2,
+                                                      fill=(0, 0, 0, 130))
+                img = img.filter(ImageFilter.GaussianBlur(2.0 * u))
+            d = ImageDraw.Draw(img)
+            d.rounded_rectangle([x0, y0, x1, y1], radius=ph / 2, fill=(10, 10, 12, round(238 + 17 * shut)),
+                                outline=(255, 255, 255, round(32 + 76 * shut)), width=max(1, round(u * 0.8)))
         dim = max(0.0, min(1.0, (1 - self.scale) / (1 - REST_SCALE))) * shut if status == 'idle' else 0.0
         local = grow * (1 - k) + k
         layer = self._light_layer(7 * u * local, (1.5 + 0.2 * k) * u * local, status, now, dim,
@@ -2075,7 +2101,18 @@ class Dot:
         reveal = max(0.0, min(1.0, (self.p - 0.45) / 0.4))
         if reveal > 0:
             self._content(img, d, x0, y0, x1, ph, now, reveal)
-        return img.reduce(ss)
+        out = img.reduce(ss)
+        if bg is None:
+            return out
+        tone, amount = PILL_TINT.get(status, (glass.DARK, 0.0))
+        pane, at = glass.pane(bg, x0 / ss, y0 / ss, x1 / ss, y1 / ss, ph / ss / 2, tint=tone, amount=amount,
+                              shadow=0.3, spread=2 * s, version=self.backdrop.version)
+        if pane is None:
+            return out
+        base = Image.new('RGBA', out.size, (0, 0, 0, 0))
+        base.alpha_composite(pane, at)
+        base.alpha_composite(out)
+        return base
 
     def _body(self, x0, y0, x1, y1, shut, ss):
         from PIL import Image, ImageDraw
@@ -2137,8 +2174,20 @@ class Dot:
         cw, ch = self.w0 * grow, self.h0 * grow
         x0, y0, x1, y1 = pill_rect(e, surf.w - self.pad + dx + (cw - self.w0) / 2 * (1 - k),
                                    surf.h - self.pad + (ch - self.h0) / 2 * (1 - k), cw, ch, self.we, self.he)
-        body, at = self._body(x0, y0, x1, y1, shut, 2 if 0 < self.p < 1 or dx else SS)
-        img.alpha_composite(body, at)
+        bg = self._backdrop(surf, now)
+        if bg is None:
+            body, at = self._body(x0, y0, x1, y1, shut, 2 if 0 < self.p < 1 or dx else SS)
+            img.alpha_composite(body, at)
+        else:
+            tone, amount = PILL_TINT.get(status, (glass.DARK, 0.0))
+            region = bg[max(0, int(y0)):max(1, int(y1)), max(0, int(x0)):max(1, int(x1))]
+            dark = glass.readable(region)
+            tone = tuple(round(a + (b - a) * k) for a, b in zip(tone, glass.DARK))
+            amount = amount + (dark - amount) * k
+            pane, at = glass.pane(bg, x0, y0, x1, y1, (y1 - y0) / 2, tint=tone, amount=amount, shadow=0.3,
+                                  spread=2 * s, refract=not (0 < self.p < 1 or dx), version=self.backdrop.version)
+            if pane is not None:
+                img.alpha_composite(pane, at)
         local = grow * (1 - k) + k
         dim = max(0.0, min(1.0, (1 - self.scale) / (1 - REST_SCALE))) * shut if status == 'idle' else 0.0
         tint = PROVIDER_COLORS.get(self.runner.provider)
@@ -2170,12 +2219,36 @@ class Dot:
             img.alpha_composite(part, (max(0, round(x1) - width), max(0, round(y1) - self.he)))
         if surf is self.big and self.bubble is not None and self.ba > 0:
             layer = self.bubble
+            bx = surf.w - self.pad - self.we
+            y = surf.h - self.pad - self.he - self.gap - layer.height
+            if bg is not None:
+                y = max(0, y)
+                dark = glass.readable(bg[y:y + layer.height, bx:bx + self.we])
+                pane, at = glass.pane(bg, bx, y, bx + self.we, y + layer.height, 18 * s, amount=dark, shadow=0.3,
+                                      spread=2 * s, bezel=21 * s, version=self.backdrop.version)
+                if pane is not None:
+                    img.alpha_composite(glass.fade(pane, self.ba), at)
+            else:
+                y += round((1 - self.ba) * 8 * s)
+                if glass.ENABLED and self.bubble_plate is not None:
+                    img.alpha_composite(glass.fade(self.bubble_plate, self.ba), (bx, max(0, y)))
             if self.ba < 1:
                 layer = layer.copy()
                 layer.putalpha(layer.getchannel('A').point(lambda v, a=self.ba: int(v * a)))
-            y = surf.h - self.pad - self.he - self.gap - layer.height + round((1 - self.ba) * 8 * s)
-            img.alpha_composite(layer, (surf.w - self.pad - self.we, max(0, y)))
+            img.alpha_composite(layer, (bx, max(0, y)))
         return img
+
+    def _surface_box(self, surf):
+        return (self.right + self.pad - surf.w, self.bottom + self.pad - surf.h, surf.w, surf.h)
+
+    def _backdrop(self, surf, now):
+        if not glass.ENABLED:
+            return None
+        try:
+            return self.backdrop.get(self._surface_box(surf), now)
+        except Exception as exc:
+            note(f'glass backdrop failed: {exc}')
+            return None
 
     def _render(self, now, status):
         if self.p <= 0 and self.ba <= 0:
