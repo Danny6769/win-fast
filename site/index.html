@@ -28,20 +28,24 @@ p{margin:0 0 14px;max-width:62ch}
 .wrap{max-width:1180px;margin:0 auto;padding:0 max(4vw,16px)}
 .raise{background:var(--bg);box-shadow:-9px -9px 18px var(--hi),9px 9px 20px var(--sh)}
 .well{background:var(--bg);box-shadow:inset 6px 6px 14px var(--sh),inset -6px -6px 14px var(--hi)}
-.glassy{background:var(--glass);-webkit-backdrop-filter:blur(18px) saturate(170%);backdrop-filter:blur(18px) saturate(170%);box-shadow:inset 0 1px 0 var(--edge),inset 0 -1px 0 rgba(255,255,255,.12),0 12px 30px rgba(20,30,60,.14);border:1px solid rgba(255,255,255,.35)}
 nav.top{position:sticky;top:14px;z-index:5;margin:14px auto 0;max-width:min(1180px,calc(100% - 2*max(4vw,16px)));display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 8px 8px 18px;border-radius:999px}
 .brand{display:flex;align-items:center;gap:10px;font:800 18px Manrope,sans-serif;text-decoration:none}
 .bead-s{width:16px;height:16px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff 0 18%,#9aa6ff 34%,var(--blue) 70%,#1c27a8 100%);box-shadow:0 2px 6px rgba(51,70,255,.45)}
-.links{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
-.links a{text-decoration:none;font-weight:600;font-size:15px;padding:8px 12px;border-radius:999px;min-height:40px;display:inline-flex;align-items:center}
-.links a:hover{background:rgba(255,255,255,.35)}
+.links{position:relative;display:flex;gap:4px;align-items:center;flex-wrap:wrap}
+.links a{position:relative;z-index:1;text-decoration:none;font-weight:600;font-size:15px;padding:8px 12px;border-radius:999px;min-height:40px;display:inline-flex;align-items:center}
 .links a.pill{background:var(--ink);color:var(--bg)}
+.lens{position:absolute;left:0;top:0;width:0;height:40px;border-radius:999px;pointer-events:none;opacity:0;transition:opacity .25s ease;background:light-dark(rgba(255,255,255,.55),rgba(255,255,255,.1));box-shadow:inset 0 1px 0 var(--edge),inset 0 -1px 0 rgba(255,255,255,.1),0 6px 16px rgba(20,30,60,.14)}
+.lens.on{opacity:1}
+.lg{--rimA:light-dark(rgba(255,255,255,.95),rgba(255,255,255,.4));--rimB:light-dark(rgba(255,255,255,.55),rgba(255,255,255,.16));position:relative;isolation:isolate;border:0;background:var(--glass);-webkit-backdrop-filter:blur(18px) saturate(170%);backdrop-filter:blur(18px) saturate(170%);box-shadow:inset 0 1px 0 var(--edge),inset 0 -1px 0 rgba(255,255,255,.12),0 12px 30px rgba(20,30,60,.14);transform:translate3d(var(--tx,0px),var(--ty,0px),0) scale(var(--sx,1),var(--sy,1))}
+.lg::before{content:"";position:absolute;inset:0;border-radius:inherit;padding:1px;background:linear-gradient(140deg,var(--rimA),transparent 34%,transparent 62%,var(--rimB)) border-box;-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;pointer-events:none}
+.lg::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:radial-gradient(circle at var(--mx,50%) var(--my,0%),light-dark(rgba(255,255,255,.9),rgba(255,255,255,.28)),transparent 62%);opacity:var(--glow,0)}
+.refract .lg{background:light-dark(rgba(255,255,255,.16),rgba(40,44,54,.22))}
+.refract nav.lg{background:light-dark(rgba(255,255,255,.58),rgba(34,38,47,.6))}
+.links a.pill.lg{background:light-dark(rgba(27,31,42,.86),rgba(236,238,243,.88))}
 .hero{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(24px,4vw,56px);align-items:center;padding:clamp(36px,6vw,80px) 0 clamp(30px,5vw,64px)}
 .lead{font-size:clamp(18px,1.6vw,20px);color:var(--soft);margin:20px 0 30px}
-.dl{display:inline-flex;align-items:center;gap:14px;min-height:60px;padding:0 26px 0 12px;border-radius:999px;text-decoration:none;font:700 17px Manrope,sans-serif;transition:box-shadow .16s ease,transform .16s ease}
-.dl .ic{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:var(--blue);color:#fff;box-shadow:0 6px 14px rgba(51,70,255,.4)}
-.dl:hover{transform:translateY(-1px)}
-.dl:active{box-shadow:inset 6px 6px 12px var(--sh),inset -6px -6px 12px var(--hi);transform:none}
+.dl{display:inline-flex;align-items:center;gap:14px;min-height:60px;padding:0 26px 0 12px;border-radius:999px;text-decoration:none;font:700 17px Manrope,sans-serif}
+.dl .ic{position:relative;z-index:1;width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:var(--blue);color:#fff;box-shadow:0 6px 14px rgba(51,70,255,.4)}
 .dl:focus-visible,.copy:focus-visible,.links a:focus-visible{outline:2px solid var(--blue);outline-offset:4px}
 .alt{margin:10px 0 0;font-size:14px;color:var(--soft)}
 .alt a{color:var(--ink)}
@@ -57,7 +61,7 @@ nav.top{position:sticky;top:14px;z-index:5;margin:14px auto 0;max-width:min(1180
 .w1{left:5%;top:20%;width:43%;height:66%}
 .w2{right:5%;top:20%;width:43%;height:66%}
 .code span{display:block;height:8px;border-radius:4px;margin:9px 0;background:var(--sh);opacity:.7}
-.notch{position:absolute;left:50%;top:5%;transform:translateX(-50%);display:flex;align-items:center;gap:10px;padding:9px 16px 9px 12px;border-radius:999px;font:600 14px "Instrument Sans",sans-serif;white-space:nowrap;z-index:2}
+.notch{position:absolute;left:50%;top:13%;translate:-50% 0;display:flex;align-items:center;gap:10px;padding:9px 16px 9px 12px;border-radius:999px;font:600 14px "Instrument Sans",sans-serif;white-space:nowrap;z-index:2}
 .notch small{color:var(--soft);font-weight:500}
 .hollow{position:absolute;right:5%;bottom:7%;width:clamp(58px,8vw,86px);height:clamp(58px,8vw,86px);border-radius:50%;display:grid;place-items:center;z-index:2}
 .bead{width:62%;height:62%;border-radius:50%;background:radial-gradient(circle at 34% 28%,#fff 0 14%,rgba(255,255,255,.55) 22%,rgba(150,162,255,.75) 46%,var(--blue) 78%,#15209a 100%);box-shadow:0 10px 22px rgba(51,70,255,.45),inset 0 -6px 10px rgba(0,0,30,.25);animation:float 3.4s ease-in-out infinite}
@@ -75,24 +79,24 @@ section.band{padding:clamp(40px,6vw,84px) 0}
 .prompts{display:grid;gap:18px}
 .pr{border-radius:24px;padding:18px 20px}
 .pr header{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px}
-.copy{min-height:44px;padding:0 18px;border-radius:999px;border:0;font:700 14px Manrope,sans-serif;color:var(--ink);cursor:pointer;background:var(--bg);box-shadow:-4px -4px 9px var(--hi),4px 4px 10px var(--sh);transition:box-shadow .16s ease}
-.copy:active,.copy.done{box-shadow:inset 3px 3px 7px var(--sh),inset -3px -3px 7px var(--hi);color:var(--blue)}
+.copy{min-height:44px;padding:0 18px;border-radius:999px;font:700 14px Manrope,sans-serif;color:var(--ink);cursor:pointer}
+.copy.done{color:var(--blue)}
 pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.6 ui-monospace,Consolas,monospace;color:var(--soft)}
 footer{padding:28px 0 48px;color:var(--soft);font-size:14px;display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
 @media(max-width:860px){.hero{grid-template-columns:minmax(0,1fr)}.tray{order:2}}
 @media(max-width:700px){.route{grid-template-columns:minmax(0,1fr);text-align:left;padding:22px}.route::before{left:44px;right:auto;top:30px;bottom:30px;width:6px;height:auto;background:linear-gradient(180deg,var(--blue),#8f9bff)}.route li{display:grid;grid-template-columns:46px minmax(0,1fr);gap:14px;text-align:left;align-items:center}.route li i{margin:0}.route li b{margin:0}.links a:not(.pill){display:none}.tray{aspect-ratio:6/5}.notch{font-size:12px}}
-@media(prefers-reduced-motion:reduce){.bead{animation:none}.dl,.copy{transition:none}}
+@media(prefers-reduced-motion:reduce){.bead{animation:none}.lens{transition:none}}
 </style>
 </head>
 <body>
-<nav class="top glassy" aria-label="Hauptnavigation"><a class="brand" href="#start"><span class="bead-s"></span>Bibble</a><div class="links"><a href="#setup">Setup</a><a href="#prompts">Prompts</a><a href="https://github.com/Danny6769/win-fast">GitHub</a><a class="pill" href="https://github.com/Danny6769/win-fast/releases/download/v0.2.0/BibbleSetup-x64.exe">Laden</a></div></nav>
+<nav class="top lg" data-glass="prism" data-still aria-label="Hauptnavigation"><a class="brand" href="#start"><span class="bead-s"></span>Bibble</a><div class="links"><span class="lens" aria-hidden="true"></span><a href="#setup">Setup</a><a href="#prompts">Prompts</a><a href="https://github.com/Danny6769/win-fast">GitHub</a><a class="pill lg" data-glass="prism" href="https://github.com/Danny6769/win-fast/releases/download/v0.2.0/BibbleSetup-x64.exe">Laden</a></div></nav>
 
 <main class="wrap" id="start">
 <section class="hero">
 <div>
 <h1>Bibble für Windows</h1>
 <p class="lead">Bedient deinen Windows-Desktop für dich.</p>
-<a class="dl raise" href="https://github.com/Danny6769/win-fast/releases/download/v0.2.0/BibbleSetup-x64.exe"><span class="ic" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2v10M4.5 8 9 12.5 13.5 8M3 16h12"/></svg></span>BibbleSetup.exe laden</a>
+<a class="dl lg" data-glass="prism" href="https://github.com/Danny6769/win-fast/releases/download/v0.2.0/BibbleSetup-x64.exe"><span class="ic" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2v10M4.5 8 9 12.5 13.5 8M3 16h12"/></svg></span>BibbleSetup.exe laden</a>
 <p class="alt">x64. Für ARM-Geräte: <a href="https://github.com/Danny6769/win-fast/releases/download/v0.2.0/BibbleSetup-arm64.exe">ARM64-Version</a></p>
 <p class="meta"><b>Version 0.2.0</b>, Windows 10 und 11</p>
 </div>
@@ -102,7 +106,7 @@ footer{padding:28px 0 48px;color:var(--soft);font-size:14px;display:flex;justify
 <div class="win w2 raise"><div class="t"><span>aufgabe.md</span><i></i></div><div class="code"><span style="width:48%"></span><span style="width:80%"></span><span style="width:64%"></span><span style="width:74%"></span></div></div>
 <svg class="cursor" viewBox="0 0 14 21" aria-hidden="true"><path d="M1 1v16.5l4.4-3.9 3 6.7 2.9-1.3-3-6.5h5.2z" fill="#14161c" stroke="#fff" stroke-width="1.2" stroke-linejoin="round"/></svg>
 </div>
-<div class="notch glassy"><span class="bead-s"></span>ordnet die Fenster</div>
+<div class="notch lg" data-glass="prism" data-still><span class="bead-s"></span>ordnet die Fenster</div>
 <div class="hollow well"><div class="bead"></div></div>
 </div>
 </section>
@@ -113,7 +117,7 @@ footer{padding:28px 0 48px;color:var(--soft);font-size:14px;display:flex;justify
 </section>
 
 <section class="band" style="padding-top:0">
-<p class="needs">Braucht Claude Code. Bei der Windows-Warnung: Weitere Informationen, Trotzdem ausführen.</p>
+<p class="needs">Braucht Claude Code oder Codex. Bei der Windows-Warnung: Weitere Informationen, Trotzdem ausführen.</p>
 </section>
 
 <section class="band" id="prompts">
@@ -138,12 +142,180 @@ const prompts = [
 const esc = s => s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 document.getElementById('route').innerHTML = steps.map(([a, b], i) => `<li><i class="raise">${i + 1}</i><span><b>${esc(a)}</b>${esc(b)}</span></li>`).join('');
 const box = document.getElementById('pr');
-box.innerHTML = prompts.map(([t, p], i) => `<div class="pr well"><header><h3>${esc(t)}</h3><button class="copy" type="button" id="copy-${i}" data-i="${i}">Kopieren</button></header><pre>${esc(p)}</pre></div>`).join('');
+box.innerHTML = prompts.map(([t, p], i) => `<div class="pr well"><header><h3>${esc(t)}</h3><button class="copy lg" data-glass="prism" type="button" id="copy-${i}" data-i="${i}">Kopieren</button></header><pre>${esc(p)}</pre></div>`).join('');
 box.addEventListener('click', e => {
  const b = e.target.closest('.copy');
  if (!b) return;
  navigator.clipboard.writeText(prompts[+b.dataset.i][1]).then(() => { b.textContent = 'Kopiert'; b.classList.add('done'); setTimeout(() => { b.textContent = 'Kopieren'; b.classList.remove('done'); }, 1400); }, () => { b.textContent = 'Markieren'; });
 });
+}
+</script>
+<script>
+{
+const root = document.documentElement;
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+const LOOK = {
+ prism: { bezel: .46, thick: .62, ior: 1.50, disp: .30, mag: 1.3, blur: 0, sat: 1.3 }
+};
+const chromium = !!(navigator.userAgentData && navigator.userAgentData.brands.some(b => b.brand === 'Chromium'));
+const refract = chromium && !matchMedia('(prefers-reduced-transparency: reduce)').matches;
+
+function radiusOf(el, w) {
+ const r = getComputedStyle(el).borderTopLeftRadius;
+ return r.endsWith('%') ? parseFloat(r) / 100 * w : parseFloat(r) || 0;
+}
+
+function lensMap(w, h, rad, o) {
+ const W = Math.max(2, Math.round(w)), H = Math.max(2, Math.round(h)), hw = W / 2, hh = H / 2, mh = Math.min(hw, hh), R = Math.min(rad, mh);
+ const bez = Math.max(2, o.bezel * mh), th = o.thick * mh, eta = 1 / o.ior, shrink = 1 - 1 / o.mag;
+ const ox = new Float32Array(W * H), oy = new Float32Array(W * H);
+ let top = 1e-3;
+ for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+  const px = x + .5 - hw, py = y + .5 - hh, qx = Math.abs(px) - hw + R, qy = Math.abs(py) - hh + R;
+  const d = Math.min(Math.max(qx, qy), 0) + Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) - R;
+  if (d >= 0) continue;
+  let gx, gy;
+  if (qx > 0 && qy > 0) { const l = Math.hypot(qx, qy); gx = qx / l; gy = qy / l; } else if (qx > qy) { gx = 1; gy = 0; } else { gx = 0; gy = 1; }
+  gx *= Math.sign(px) || 1; gy *= Math.sign(py) || 1;
+  const t = Math.min(1, -d / bez), a = 1 - t, hgt = Math.pow(Math.max(1 - a ** 4, 1e-4), .25);
+  const tc = Math.max(t, .003), ac = 1 - tc, slope = th / bez * ac ** 3 * Math.pow(Math.max(1 - ac ** 4, 1e-4), -.75);
+  let nx = gx * slope, ny = gy * slope, nz = 1; const nl = Math.hypot(nx, ny, nz); nx /= nl; ny /= nl; nz /= nl;
+  const k = 1 - eta * eta * (1 - nz * nz), f = eta * nz - Math.sqrt(Math.max(k, 0));
+  const rx = f * nx, ry = f * ny, rz = -eta + f * nz, len = th * (.3 + hgt);
+  const i = y * W + x;
+  ox[i] = rx / Math.max(-rz, .1) * len - (W > H * 1.5 ? 0 : px * shrink);
+  oy[i] = ry / Math.max(-rz, .1) * len - py * shrink;
+  top = Math.max(top, Math.abs(ox[i]), Math.abs(oy[i]));
+ }
+ const scale = top * 2.04, c = document.createElement('canvas');
+ c.width = W; c.height = H;
+ const g = c.getContext('2d'), img = g.createImageData(W, H);
+ for (let i = 0; i < W * H; i++) {
+  img.data[i * 4] = Math.round((.5 + ox[i] / scale) * 255);
+  img.data[i * 4 + 1] = Math.round((.5 + oy[i] / scale) * 255);
+  img.data[i * 4 + 2] = 128; img.data[i * 4 + 3] = 255;
+ }
+ g.putImageData(img, 0, 0);
+ return { url: c.toDataURL(), scale, W, H };
+}
+
+let svg, seq = 0;
+function glassFilter(el) {
+ const o = LOOK[el.dataset.glass];
+ if (!o) return;
+ const r = el.getBoundingClientRect();
+ const w = el.offsetWidth, h = el.offsetHeight;
+ if (w < 4 || h < 4 || !r.width) return;
+ const m = lensMap(w, h, radiusOf(el, w), o);
+ const id = el.dataset.fid || (el.dataset.fid = 'lg' + (++seq));
+ const k = o.disp / (2 * (o.ior - 1));
+ const src = o.blur ? `<feGaussianBlur in="SourceGraphic" stdDeviation="${o.blur}" result="src"/>` : `<feOffset in="SourceGraphic" result="src"/>`;
+ const map = `<feImage href="${m.url}" x="0" y="0" width="${m.W}" height="${m.H}" preserveAspectRatio="none" result="map"/>`;
+ const shift = (s, res) => `<feDisplacementMap in="src" in2="map" scale="${s.toFixed(2)}" xChannelSelector="R" yChannelSelector="G" result="${res}"/>`;
+ const only = (from, row, res) => `<feColorMatrix in="${from}" type="matrix" values="${row}" result="${res}"/>`;
+ const body = k < .02 ? shift(m.scale, 'out')
+  : shift(m.scale * (1 - k), 'dr') + only('dr', '1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0', 'r')
+  + shift(m.scale, 'dg') + only('dg', '0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 1 0', 'g')
+  + shift(m.scale * (1 + k), 'db') + only('db', '0 0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0 0 1 0', 'b')
+  + '<feBlend in="r" in2="g" mode="screen" result="rg"/><feBlend in="rg" in2="b" mode="screen" result="out"/>';
+ const old = svg.querySelector('#' + id);
+ if (old) old.remove();
+ svg.insertAdjacentHTML('beforeend', `<filter id="${id}" color-interpolation-filters="sRGB">${src}${map}${body}<feColorMatrix in="out" type="saturate" values="${o.sat}"/></filter>`);
+ el.style.backdropFilter = el.style.webkitBackdropFilter = `url(#${id})`;
+}
+
+if (refract) {
+ svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+ svg.setAttribute('width', '0'); svg.setAttribute('height', '0'); svg.setAttribute('aria-hidden', 'true');
+ svg.style.position = 'absolute';
+ document.body.append(svg);
+ root.classList.add('refract');
+ const ro = new ResizeObserver(list => list.forEach(e => glassFilter(e.target)));
+ document.querySelectorAll('[data-glass]').forEach(el => ro.observe(el));
+}
+
+const state = new Map();
+function st(el) {
+ let s = state.get(el);
+ if (!s) { s = { sc: 1, scV: 0, tx: 0, txV: 0, ty: 0, tyV: 0, glow: 0, aim: { sc: 1, tx: 0, ty: 0, glow: 0 } }; state.set(el, s); }
+ return s;
+}
+let hot = null, pressed = null, running = false, last = 0;
+function aim(el, e) {
+ const s = st(el), r = el.getBoundingClientRect(), still = el.hasAttribute('data-still');
+ const fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height;
+ el.style.setProperty('--mx', (fx * 100).toFixed(1) + '%');
+ el.style.setProperty('--my', (fy * 100).toFixed(1) + '%');
+ const pull = still ? 0 : (pressed === el ? 5 : 2.5);
+ s.aim.tx = (fx - .5) * pull; s.aim.ty = (fy - .5) * pull * .8;
+ s.aim.sc = still ? 1 : (pressed === el ? 1.07 : 1.015);
+ s.aim.glow = pressed === el ? .9 : .45;
+ wake();
+}
+function rest(el) { if (el === pressed) return; const s = st(el); s.aim = { sc: 1, tx: 0, ty: 0, glow: 0 }; wake(); }
+function wake() { if (!running) { running = true; last = performance.now(); requestAnimationFrame(tick); } }
+function tick(now) {
+ const dt = Math.min(.032, (now - last) / 1000); last = now;
+ let busy = false;
+ const K = 520, C = 22;
+ for (const [el, s] of state) {
+  if (calm.matches) { s.sc = s.aim.sc; s.tx = s.aim.tx; s.ty = s.aim.ty; s.scV = s.txV = s.tyV = 0; }
+  else {
+   s.scV += (K * (s.aim.sc - s.sc) - C * s.scV) * dt; s.sc += s.scV * dt;
+   s.txV += (K * (s.aim.tx - s.tx) - C * s.txV) * dt; s.tx += s.txV * dt;
+   s.tyV += (K * (s.aim.ty - s.ty) - C * s.tyV) * dt; s.ty += s.tyV * dt;
+  }
+  s.glow += (s.aim.glow - s.glow) * (1 - Math.exp(-dt * 14));
+  const stretch = Math.max(-.05, Math.min(.05, (Math.abs(s.txV) - Math.abs(s.tyV)) * .0016));
+  el.style.setProperty('--tx', s.tx.toFixed(2) + 'px');
+  el.style.setProperty('--ty', s.ty.toFixed(2) + 'px');
+  el.style.setProperty('--sx', (s.sc * (1 + stretch)).toFixed(4));
+  el.style.setProperty('--sy', (s.sc * (1 - stretch)).toFixed(4));
+  el.style.setProperty('--glow', s.glow.toFixed(3));
+  if (Math.abs(s.aim.sc - s.sc) + Math.abs(s.aim.tx - s.tx) + Math.abs(s.aim.ty - s.ty) + Math.abs(s.scV) + Math.abs(s.txV) + Math.abs(s.tyV) + Math.abs(s.aim.glow - s.glow) > .002) busy = true;
+ }
+ if (lensTick(dt)) busy = true;
+ running = busy;
+ if (busy) requestAnimationFrame(tick);
+}
+
+document.addEventListener('pointermove', e => {
+ if (pressed) { aim(pressed, e); return; }
+ const el = e.target.closest?.('.lg');
+ if (hot && hot !== el) rest(hot);
+ hot = el;
+ if (el) aim(el, e);
+});
+document.addEventListener('pointerdown', e => { const el = e.target.closest?.('.lg'); if (!el) return; pressed = el; aim(el, e); });
+const up = e => { const el = pressed; pressed = null; if (!el) return; const over = e.type === 'pointerup' && document.elementFromPoint(e.clientX, e.clientY)?.closest('.lg') === el; hot = over ? el : hot; if (over) aim(el, e); else rest(el); };
+document.addEventListener('pointerup', up);
+document.addEventListener('pointercancel', up);
+document.addEventListener('pointerleave', () => { if (hot) rest(hot); hot = null; });
+
+const links = document.querySelector('.links'), lens = links.querySelector('.lens');
+const L = { x: 0, xV: 0, w: 0, wV: 0, ax: 0, aw: 0, y: 0, h: 40, shown: false };
+function lensTo(a) {
+ const lr = links.getBoundingClientRect(), r = a.getBoundingClientRect();
+ L.ax = r.left - lr.left; L.aw = r.width; L.y = r.top - lr.top; L.h = r.height;
+ if (!L.shown) { L.x = L.ax; L.w = L.aw; L.xV = L.wV = 0; }
+ L.shown = true; lens.classList.add('on'); wake();
+}
+function lensTick(dt) {
+ if (!L.shown && !lens.classList.contains('on')) return false;
+ if (calm.matches) { L.x = L.ax; L.w = L.aw; L.xV = L.wV = 0; }
+ else {
+  L.xV += (380 * (L.ax - L.x) - 24 * L.xV) * dt; L.x += L.xV * dt;
+  L.wV += (380 * (L.aw - L.w) - 24 * L.wV) * dt; L.w += L.wV * dt;
+ }
+ const stretch = Math.min(.35, Math.abs(L.xV) * .0009);
+ lens.style.width = (L.w * (1 + stretch)).toFixed(2) + 'px';
+ lens.style.height = L.h + 'px';
+ lens.style.transform = `translate(${(L.x - L.w * stretch / 2).toFixed(2)}px,${L.y.toFixed(2)}px) scaleY(${(1 - stretch * .4).toFixed(4)})`;
+ return Math.abs(L.ax - L.x) + Math.abs(L.xV) + Math.abs(L.aw - L.w) + Math.abs(L.wV) > .05;
+}
+links.querySelectorAll('a:not(.pill)').forEach(a => { a.addEventListener('pointerenter', () => lensTo(a)); a.addEventListener('focus', () => lensTo(a)); });
+links.addEventListener('pointerleave', () => { L.shown = false; lens.classList.remove('on'); });
+links.addEventListener('focusout', e => { if (!links.contains(e.relatedTarget)) { L.shown = false; lens.classList.remove('on'); } });
 }
 </script>
 </body>
