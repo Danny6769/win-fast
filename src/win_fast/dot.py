@@ -335,9 +335,9 @@ def claude_exe():
 
 
 def server_command():
-    exe = Path(sys.executable).parent / 'win-fast.exe'
-    if exe.exists():
-        return {'command': str(exe), 'args': []}
+    scripts = Path(sys.executable).parent
+    if (scripts / 'win-fast.exe').exists() and (scripts / 'python.exe').exists():
+        return {'command': str(scripts / 'python.exe'), 'args': ['-m', 'win_fast.server']}
     root = Path(__file__).resolve().parents[2]
     return {'command': 'uv', 'args': ['run', '--offline', '--directory', str(root), 'win-fast']}
 

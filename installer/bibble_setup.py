@@ -116,6 +116,18 @@ def server_exe(target):
     return target / '.venv' / 'Scripts' / 'win-fast.exe'
 
 
+def server_python(target):
+    return target / '.venv' / 'Scripts' / 'python.exe'
+
+
+def stop_bibble(target):
+    py = pythonw(target)
+    if py.exists():
+        subprocess.run([str(py), '-m', 'win_fast.dot', '--stop'], cwd=target, capture_output=True,
+                       creationflags=NO_WINDOW)
+        time.sleep(1.0)
+
+
 def pythonw(target):
     return target / '.venv' / 'Scripts' / 'pythonw.exe'
 
@@ -125,13 +137,15 @@ def connect_claude(target):
     if not claude:
         return 'Claude Code nicht gefunden, übersprungen (Prompt in KI-Prompts.md)'
     run([claude, 'mcp', 'remove', '--scope', 'user', APP], check=False, quiet=True)
-    run([claude, 'mcp', 'add', '--scope', 'user', APP, '--', str(server_exe(target))], quiet=True)
+    run([claude, 'mcp', 'add', '--scope', 'user', APP, '--', str(server_python(target)), '-m', 'win_fast.server'],
+        quiet=True)
     return 'Claude Code verbunden (win-fast als MCP-Server, für alle Projekte)'
 
 
 def codex_block(target):
-    path = str(server_exe(target)).replace('\\', '/')
-    return f'[mcp_servers.{APP}]\ncommand = "{path}"\nargs = []\nstartup_timeout_sec = 60\ntool_timeout_sec = 300\n'
+    path = str(server_python(target)).replace('\\', '/')
+    return (f'[mcp_servers.{APP}]\ncommand = "{path}"\nargs = ["-m", "win_fast.server"]\n'
+            'startup_timeout_sec = 60\ntool_timeout_sec = 300\n')
 
 
 def merge_codex(text, block):
@@ -215,7 +229,16 @@ def install(target, connect=True, auto=True, start=True, on=lambda kind, n, text
     uv = ensure_uv()
     on('info', 2, str(uv))
     on('step', 3)
-    run([uv, 'sync', '--no-dev', '--managed-python', '--python', PYTHON, '--directory', str(target)], quiet=True)
+    stop_bibble(target)
+    sync = [uv, 'sync', '--no-dev', '--managed-python', '--python', PYTHON, '--directory', str(target)]
+    result = run(sync, check=False, quiet=True)
+    if result.returncode != 0:
+        text = result.stderr or result.stdout or ''
+        if 'os error 32' in text and server_exe(target).exists():
+            run(sync + ['--no-install-project', '--inexact'], quiet=True)
+            on('info', 3, 'win-fast läuft noch in einer KI-Sitzung, Pakete trotzdem aktualisiert')
+        else:
+            raise RuntimeError('uv meldet einen Fehler: ' + ' | '.join(text.strip().splitlines()[-3:]))
     if not server_exe(target).exists():
         raise RuntimeError('win-fast.exe wurde nicht erstellt')
     on('info', 3, 'fertig')

@@ -9,7 +9,7 @@ spec.loader.exec_module(setup)
 
 def test_codex_block_is_added_once_and_replaced_in_place():
     block = setup.codex_block(Path('C:/X/win-fast'))
-    assert 'command = "C:/X/win-fast/.venv/Scripts/win-fast.exe"' in block
+    assert 'command = "C:/X/win-fast/.venv/Scripts/python.exe"' in block and 'args = ["-m", "win_fast.server"]' in block
     first = setup.merge_codex('model = "a"\n\n[mcp_servers.other]\ncommand = "o"\n', block)
     assert first.count('[mcp_servers.win-fast]') == 1 and '[mcp_servers.other]' in first
     second = setup.merge_codex(first.replace('C:/X', 'D:/old'), setup.codex_block(Path('C:/Y/win-fast')))
@@ -135,7 +135,8 @@ def _quiet_install(monkeypatch, tmp_path, claude, codex):
     exe.write_text('')
     monkeypatch.setattr(setup, 'extract', lambda target: 1)
     monkeypatch.setattr(setup, 'ensure_uv', lambda: 'uv')
-    monkeypatch.setattr(setup, 'run', lambda *a, **k: None)
+    import types
+    monkeypatch.setattr(setup, 'run', lambda *a, **k: types.SimpleNamespace(returncode=0, stdout='', stderr=''))
     monkeypatch.setattr(setup, 'server_exe', lambda target: exe)
     monkeypatch.setattr(setup, 'prompts', lambda target: tmp_path / 'KI-Prompts.md')
     monkeypatch.setattr(setup, 'start_bibble', lambda target: 'Bibble gestartet')
@@ -168,3 +169,27 @@ def test_codex_app_binary_is_found(tmp_path, monkeypatch):
     monkeypatch.setenv('LOCALAPPDATA', str(tmp_path))
     monkeypatch.setattr(setup, 'find', lambda *a, **k: None)
     assert setup.codex_app() == exe and setup.has_codex()
+
+
+
+def test_locked_server_still_updates_packages(tmp_path, monkeypatch):
+    import types
+    exe = tmp_path / 'win-fast.exe'
+    exe.write_text('')
+    calls = []
+
+    def run(cmd, check=True, cwd=None, quiet=False):
+        calls.append(cmd)
+        locked = len(calls) == 1
+        return types.SimpleNamespace(returncode=2 if locked else 0, stdout='',
+                                     stderr='error: failed to remove file win-fast.exe (os error 32)' if locked else '')
+
+    monkeypatch.setattr(setup, 'extract', lambda target: 1)
+    monkeypatch.setattr(setup, 'ensure_uv', lambda: 'uv')
+    monkeypatch.setattr(setup, 'run', run)
+    monkeypatch.setattr(setup, 'server_exe', lambda target: exe)
+    monkeypatch.setattr(setup, 'prompts', lambda target: tmp_path / 'KI-Prompts.md')
+    events = []
+    setup.install(tmp_path, connect=False, auto=False, start=False, on=lambda *e: events.append(e))
+    assert calls[1][-2:] == ['--no-install-project', '--inexact']
+    assert any(e[0] == 'info' and e[1] == 3 and 'Pakete trotzdem' in e[2] for e in events)
