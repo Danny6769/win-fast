@@ -1251,8 +1251,9 @@ class Dot:
         self.bubble_lines = []
         self.scroll_y = self.scroll_goal = 0.0
         self.bubble_text = self.bubble_back = self.bubble_fade = self.bubble_plate = None
-        self.backdrop = glass.Backdrop()
-        self.glass_t = 0.0
+        self.backdrop = glass.Backdrop(threaded=True)
+        self.glass_seen = 0
+        self.slots = {'bar': glass.Slot(), 'bubble': glass.Slot()}
         self.visible = True
         self.blocked = False
         self.focused = False
@@ -1878,13 +1879,11 @@ class Dot:
             self.dirty = True
         shaking = self.shake_t is not None and now - self.shake_t < 0.45
         spinning = status == 'working'
-        if glass.ENABLED and self.visible and now - self.glass_t >= 0.25 and getattr(self, 'surf', None) is not None:
-            self.glass_t = now
-            try:
-                if self.backdrop.refresh(self._surface_box(self.surf), now):
-                    self.dirty = True
-            except Exception as exc:
-                note(f'glass refresh failed: {exc}')
+        if glass.ENABLED and self.visible and self.backdrop.version != self.glass_seen:
+            self.glass_seen = self.backdrop.version
+            self.dirty = True
+        if glass.ENABLED and any([slot.take() for slot in self.slots.values()]):
+            self.dirty = True
         if self.visible and (moving or fading or bubbling or scaling or shaking or spinning or scrolling or self.dirty):
             self._render(now, status)
             self.dirty = False
@@ -2106,7 +2105,7 @@ class Dot:
             return out
         tone, amount = PILL_TINT.get(status, (glass.DARK, 0.0))
         pane, at = glass.pane(bg, x0 / ss, y0 / ss, x1 / ss, y1 / ss, ph / ss / 2, tint=tone, amount=amount,
-                              shadow=0.3, spread=2 * s, version=self.backdrop.version)
+                              shadow=0.3, spread=2 * s, version=(self.backdrop.version, w, h))
         if pane is None:
             return out
         base = Image.new('RGBA', out.size, (0, 0, 0, 0))
@@ -2179,14 +2178,19 @@ class Dot:
             body, at = self._body(x0, y0, x1, y1, shut, 2 if 0 < self.p < 1 or dx else SS)
             img.alpha_composite(body, at)
         else:
-            tone, amount = PILL_TINT.get(status, (glass.DARK, 0.0))
-            region = bg[max(0, int(y0)):max(1, int(y1)), max(0, int(x0)):max(1, int(x1))]
-            dark = glass.readable(region)
-            tone = tuple(round(a + (b - a) * k) for a, b in zip(tone, glass.DARK))
-            amount = amount + (dark - amount) * k
-            pane, at = glass.pane(bg, x0, y0, x1, y1, (y1 - y0) / 2, tint=tone, amount=amount, shadow=0.3,
-                                  spread=2 * s, refract=not (0 < self.p < 1 or dx), version=self.backdrop.version)
+            fx0, fy0 = x1 - self.we, y1 - self.he
+            dark = glass.readable(bg[max(0, int(fy0)):max(1, int(y1)), max(0, int(fx0)):max(1, int(x1))])
+            dark = round(dark * 20) / 20
+            shape = (round(fx0 * 4), round(fy0 * 4), round(x1 * 4), round(y1 * 4), surf.w, surf.h)
+            pane, at = self.slots['bar'].get(shape, (self.backdrop.version, dark), lambda: glass.pane(
+                bg, fx0, fy0, x1, y1, self.he / 2, amount=dark, shadow=0.3, spread=2 * s))
+            if pane is None:
+                at = (max(0, int(fx0)), max(0, int(fy0)))
+                pane = glass.plain((int(x1) + 1 - at[0], int(y1) + 1 - at[1]), at, fx0, fy0, x1, y1, self.he / 2,
+                                   amount=dark)
             if pane is not None:
+                if x1 - x0 < self.we - 0.5 or y1 - y0 < self.he - 0.5:
+                    pane = glass.clip(pane, at, x0, y0, x1, y1, (y1 - y0) / 2)
                 img.alpha_composite(pane, at)
         local = grow * (1 - k) + k
         dim = max(0.0, min(1.0, (1 - self.scale) / (1 - REST_SCALE))) * shut if status == 'idle' else 0.0
@@ -2223,9 +2227,15 @@ class Dot:
             y = surf.h - self.pad - self.he - self.gap - layer.height
             if bg is not None:
                 y = max(0, y)
-                dark = glass.readable(bg[y:y + layer.height, bx:bx + self.we])
-                pane, at = glass.pane(bg, bx, y, bx + self.we, y + layer.height, 18 * s, amount=dark, shadow=0.3,
-                                      spread=2 * s, bezel=21 * s, version=self.backdrop.version)
+                dark = round(glass.readable(bg[y:y + layer.height, bx:bx + self.we]) * 20) / 20
+                shape = (bx, y, self.we, layer.height, surf.w, surf.h)
+                pane, at = self.slots['bubble'].get(shape, (self.backdrop.version, dark), lambda: glass.pane(
+                    bg, bx, y, bx + self.we, y + layer.height, 18 * s, amount=dark, shadow=0.3, spread=2 * s,
+                    bezel=21 * s))
+                if pane is None:
+                    at = (bx, y)
+                    pane = glass.plain((self.we, layer.height), at, bx, y, bx + self.we, y + layer.height, 18 * s,
+                                       amount=dark)
                 if pane is not None:
                     img.alpha_composite(glass.fade(pane, self.ba), at)
             else:
@@ -2245,10 +2255,13 @@ class Dot:
         if not glass.ENABLED:
             return None
         try:
-            return self.backdrop.get(self._surface_box(surf), now)
+            data = self.backdrop.get(self._surface_box(self.big), now)
         except Exception as exc:
             note(f'glass backdrop failed: {exc}')
             return None
+        if data is None or data.shape[0] < surf.h or data.shape[1] < surf.w:
+            return None
+        return data[data.shape[0] - surf.h:, data.shape[1] - surf.w:]
 
     def _render(self, now, status):
         if self.p <= 0 and self.ba <= 0:

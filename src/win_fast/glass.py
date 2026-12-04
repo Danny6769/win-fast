@@ -8,32 +8,99 @@ THICK = 0.7
 DARK = (10, 12, 16)
 
 
+_GDI = {}
+
+
+def _gdi():
+    if not _GDI:
+        import ctypes
+        from ctypes import wintypes
+        u32, g32 = ctypes.WinDLL('user32'), ctypes.WinDLL('gdi32')
+        h = ctypes.c_void_p
+        u32.GetDC.argtypes, u32.GetDC.restype = [h], h
+        u32.ReleaseDC.argtypes = [h, h]
+        g32.CreateCompatibleDC.argtypes, g32.CreateCompatibleDC.restype = [h], h
+        g32.CreateDIBSection.argtypes = [h, ctypes.c_void_p, wintypes.UINT, ctypes.POINTER(ctypes.c_void_p), h,
+                                         wintypes.DWORD]
+        g32.CreateDIBSection.restype = h
+        g32.SelectObject.argtypes, g32.SelectObject.restype = [h, h], h
+        g32.BitBlt.argtypes = [h, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, h, ctypes.c_int,
+                               ctypes.c_int, wintypes.DWORD]
+        g32.DeleteObject.argtypes = [h]
+        g32.DeleteDC.argtypes = [h]
+        _GDI.update(u32=u32, g32=g32)
+    return _GDI['u32'], _GDI['g32']
+
+
 def grab(box):
-    from PIL import ImageGrab
+    import ctypes
     import numpy as np
+    from .overlay import BITMAPINFOHEADER
     x, y, w, h = box
     if w <= 0 or h <= 0:
         return None
-    try:
-        img = ImageGrab.grab(bbox=(x, y, x + w, y + h), all_screens=True)
-    except OSError:
+    u32, g32 = _gdi()
+    screen = u32.GetDC(None)
+    if not screen:
         return None
-    return np.asarray(img.convert('RGB'), dtype=np.float32)
+    mem = g32.CreateCompatibleDC(screen)
+    bits = ctypes.c_void_p()
+    info = BITMAPINFOHEADER(ctypes.sizeof(BITMAPINFOHEADER), w, -h, 1, 32, 0, 0, 0, 0, 0, 0)
+    bmp = g32.CreateDIBSection(mem, ctypes.byref(info), 0, ctypes.byref(bits), None, 0)
+    try:
+        if not bmp or not bits.value:
+            return None
+        old = g32.SelectObject(mem, bmp)
+        ok = g32.BitBlt(mem, 0, 0, w, h, screen, x, y, 0x00CC0020)
+        g32.SelectObject(mem, old)
+        if not ok:
+            return None
+        raw = np.ctypeslib.as_array((ctypes.c_ubyte * (w * h * 4)).from_address(bits.value)).reshape(h, w, 4)
+        return raw[..., 2::-1].astype(np.float32)
+    finally:
+        if bmp:
+            g32.DeleteObject(bmp)
+        g32.DeleteDC(mem)
+        u32.ReleaseDC(None, screen)
 
 
 class Backdrop:
-    def __init__(self, every=0.25, grabber=grab):
+    def __init__(self, every=0.25, grabber=grab, threaded=False):
+        import threading
         self.box = None
+        self.want = None
         self.data = None
         self.t = -1e9
         self.every = every
         self.grabber = grabber
         self.version = 0
+        self.threaded = threaded
+        self.lock = threading.Lock()
+        self.thread = None
 
     def get(self, box, now):
+        if self.threaded:
+            self.want = box
+            if self.thread is None:
+                import threading
+                self.thread = threading.Thread(target=self._loop, daemon=True, name='win-fast-glass')
+                self.thread.start()
+            with self.lock:
+                return self.data if self.box == box else None
         if box != self.box or self.data is None or now - self.t >= self.every:
             self.refresh(box, now)
         return self.data if box == self.box else None
+
+    def _loop(self):
+        import time
+        while True:
+            box = self.want
+            if box is not None:
+                try:
+                    self.refresh(box, time.monotonic())
+                except Exception:
+                    pass
+            time.sleep(self.every)
 
     def refresh(self, box, now):
         import numpy as np
@@ -41,11 +108,12 @@ class Backdrop:
         data = self.grabber(box)
         if data is None:
             return False
-        changed = (self.data is None or box != self.box or data.shape != self.data.shape
-                   or float(np.abs(data[::2, ::2] - self.data[::2, ::2]).mean()) > 0.6)
-        if changed:
-            self.data, self.box = data, box
-            self.version += 1
+        with self.lock:
+            changed = (self.data is None or box != self.box or data.shape != self.data.shape
+                       or float(np.abs(data[::2, ::2] - self.data[::2, ::2]).mean()) > 0.6)
+            if changed:
+                self.data, self.box = data, box
+                self.version += 1
         return changed
 
 
@@ -183,7 +251,7 @@ def pane(bg, x0, y0, x1, y1, radius, tint=DARK, amount=0.0, shadow=0.3, spread=3
 
     if version is None:
         return build(), (bx0, by0)
-    key = (version, id(bg), bx0, by0, bx1, by1, rect, radius, bezel, spread, tint, amount, shadow, refract)
+    key = (version, bx0, by0, bx1, by1, rect, radius, bezel, spread, tint, amount, shadow, refract)
     return _lru(_DONE, key, build, 8), (bx0, by0)
 
 
@@ -193,3 +261,58 @@ def fade(img, alpha):
     img = img.copy()
     img.putalpha(img.getchannel('A').point(lambda v, k=alpha: round(v * k)))
     return img
+
+
+def clip(img, at, x0, y0, x1, y1, radius):
+    from PIL import Image, ImageChops, ImageDraw
+    ss = 2
+    mask = Image.new('L', (img.width * ss, img.height * ss), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([(x0 - at[0]) * ss, (y0 - at[1]) * ss, (x1 - at[0]) * ss, (y1 - at[1]) * ss],
+                                           radius=radius * ss, fill=255)
+    out = img.copy()
+    out.putalpha(ImageChops.multiply(img.getchannel('A'), mask.reduce(ss)))
+    return out
+
+
+class Slot:
+    def __init__(self):
+        import threading
+        self.lock = threading.Lock()
+        self.key = None
+        self.result = (None, (0, 0))
+        self.busy = False
+        self.fresh = False
+
+    def get(self, shape, version, make):
+        import threading
+        with self.lock:
+            key, result, busy = self.key, self.result, self.busy
+            if key == (shape, version):
+                return result
+            if not busy:
+                self.busy = True
+
+                def work():
+                    try:
+                        done = make()
+                    except Exception:
+                        done = (None, (0, 0))
+                    with self.lock:
+                        self.key, self.result, self.busy, self.fresh = (shape, version), done, False, True
+
+                threading.Thread(target=work, daemon=True, name='win-fast-glass-pane').start()
+        return result if key is not None and key[0] == shape else (None, (0, 0))
+
+    def take(self):
+        with self.lock:
+            fresh, self.fresh = self.fresh, False
+        return fresh
+
+
+def plain(size, at, x0, y0, x1, y1, radius, tint=DARK, amount=0.4):
+    from PIL import Image, ImageDraw
+    ss = 2
+    img = Image.new('RGBA', (size[0] * ss, size[1] * ss), (0, 0, 0, 0))
+    ImageDraw.Draw(img).rounded_rectangle([(x0 - at[0]) * ss, (y0 - at[1]) * ss, (x1 - at[0]) * ss, (y1 - at[1]) * ss],
+                                          radius=radius * ss, fill=tuple(tint) + (round(255 * amount),))
+    return img.reduce(ss)

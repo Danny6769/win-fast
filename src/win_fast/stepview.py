@@ -254,7 +254,9 @@ class StepStrip:
         u32.FindWindowExW.restype = wintypes.HWND
         u32.IsWindowVisible.argtypes = [wintypes.HWND]
         self.setup(s)
-        self.backdrop = glass.Backdrop(every=0.3) if glass.ENABLED else None
+        self.backdrop = glass.Backdrop(every=0.3, threaded=True) if glass.ENABLED else None
+        self.glass_seen = 0
+        self.slot = glass.Slot()
         self.paint_pos = None
         self.settled = True
         self.step = None
@@ -443,12 +445,11 @@ class StepStrip:
         key = (id(self.layer), id(self.prev), id(self.shown_card), id(self.prev_card), round(self.width), round(r, 3))
         self.paint_pos, self.settled = pos, t >= 1
         backdrop = getattr(self, 'backdrop', None)
-        if backdrop is not None and self.visible and now - backdrop.t >= backdrop.every:
-            try:
-                if backdrop.refresh(self._glass_box(pos), now):
-                    self.key = None
-            except Exception:
-                pass
+        if backdrop is not None and backdrop.version != self.glass_seen:
+            self.glass_seen = backdrop.version
+            self.key = None
+        if backdrop is not None and self.slot.take():
+            self.key = None
         if key != self.key:
             self.key = key
             self._paint(r)
@@ -494,9 +495,16 @@ class StepStrip:
         bg = self._glass()
         pane = None
         if bg is not None:
-            dark = glass.readable(bg[:h, x0:x0 + w], base=0.55, most=0.8)
-            pane, at = glass.pane(bg, x0, 0, x0 + w, h, h / 2, amount=dark, shadow=0.3, spread=2 * self.s,
-                                  refract=getattr(self, 'settled', True), version=self.backdrop.version)
+            full = max(w, round(getattr(self, 'width_to', w)))
+            fx0 = (self.W - full) // 2
+            dark = round(glass.readable(bg[:h, fx0:fx0 + full], base=0.55, most=0.8) * 20) / 20
+            pane, at = self.slot.get((fx0, full), (self.backdrop.version, dark), lambda: glass.pane(
+                bg, fx0, 0, fx0 + full, h, h / 2, amount=dark, shadow=0.3, spread=2 * self.s))
+            if pane is None:
+                at = (fx0, 0)
+                pane = glass.plain((full, h), at, fx0, 0, fx0 + full, h, h / 2, amount=dark)
+            if pane is not None and full != w:
+                pane = glass.clip(pane, at, x0, 0, x0 + w, h, h / 2)
         if pane is not None:
             img.alpha_composite(pane, at)
         else:
