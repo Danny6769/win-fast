@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bibble für Windows</title>
+<meta name="description" content="Bibble ist der kleine Punkt, der deinen PC für dich bedient.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230e1116'/%3E%3Crect x='3' y='8' width='26' height='16' rx='8' fill='%23fff'/%3E%3Crect x='15' y='12' width='4' height='8' rx='2' fill='%230e1116'/%3E%3Crect x='22' y='12' width='4' height='8' rx='2' fill='%230e1116'/%3E%3C/svg%3E">
+<style>
+:root{
+ --ink:#0b2023;--soft:#2c4a4e;--deep:#123233;--pane:rgba(10,12,16,.72);--pane-on:rgba(10,12,16,.92);
+ --white:#fff;--dim:rgba(255,255,255,.72);--claude:#d97757;--codex:#408cff;
+ --shadow:0 1px 3px rgba(0,0,0,.28),0 8px 28px rgba(0,0,0,.26);
+ --side:clamp(20px,6vw,104px)
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;background:var(--deep)}
+body{background:linear-gradient(#14393a,var(--deep) 1600px)}
+body{margin:0;color:var(--white);font:400 18px/1.5 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+h1,h2{margin:0;font-family:"Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;font-weight:600;letter-spacing:-.035em;line-height:1;text-wrap:balance}
+p{margin:0}
+a{color:inherit;text-decoration:none}
+img,video{display:block;max-width:100%}
+
+.strip{position:fixed;z-index:5;top:10px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:10px;height:36px;padding:0 18px 0 14px;border-radius:18px;background:var(--pane);box-shadow:var(--shadow);font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;transition:width .34s cubic-bezier(.3,1.35,.5,1),background .15s}
+.strip:hover,.strip:focus-visible{background:var(--pane-on);outline:0}
+.strip:focus-visible{background:var(--claude)}
+.dot{flex:none;width:10px;height:10px;border-radius:50%;background:var(--claude)}
+
+.hero{position:relative;min-height:100svh;overflow:hidden;background:url(media/tag.svg) 50% 100%/cover no-repeat;color:var(--ink);padding:clamp(96px,17vh,190px) var(--side) 0}
+.hero h1{font-size:clamp(76px,13vw,190px);margin-left:-.05em}
+.hero .lead{margin-top:20px;font-size:clamp(20px,2vw,28px);line-height:1.3;color:var(--ink);max-width:19em}
+.get{display:inline-flex;align-items:center;gap:14px;height:60px;padding:0 30px 0 24px;border-radius:30px;background:var(--pane);color:var(--white);box-shadow:var(--shadow);font-size:18px;font-weight:600;transition:background .15s,transform .15s}
+.get:hover{background:var(--pane-on)}
+.get:active{transform:scale(.98)}
+.get:focus-visible{background:var(--claude);color:#180c07;outline:0}
+.get:focus-visible .dot{background:#180c07}
+.hero .get{margin-top:36px}
+.arm{display:block;width:max-content;margin-top:14px;padding:6px 0;font-size:15px;color:var(--soft)}
+.arm:hover,.arm:focus-visible{color:var(--ink);text-decoration:underline;text-underline-offset:4px;outline:0}
+.held{position:absolute;right:0;bottom:0;width:min(560px,100%);height:auto}
+
+.show{padding:clamp(72px,11vw,150px) var(--side)}
+.show h2{font-size:clamp(38px,5vw,72px)}
+.show p{margin-top:14px;font-size:clamp(18px,1.5vw,21px);color:var(--dim);max-width:26em}
+.clip{display:block;width:100%;height:auto;border-radius:18px;box-shadow:var(--shadow);background:#2b5d5f}
+.one .clip{margin-top:clamp(28px,4vw,56px)}
+.two{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:clamp(32px,6vw,96px);align-items:start;padding-top:0}
+.two figure{margin:0}
+.two figure:last-child{margin-top:clamp(60px,12vw,200px)}
+.two .clip{margin-bottom:28px}
+.two h2{font-size:clamp(32px,3.4vw,50px)}
+
+.end{position:relative;overflow:hidden;padding:clamp(110px,16vw,220px) var(--side) clamp(120px,14vw,190px);background:linear-gradient(var(--deep),transparent 46%),url(media/nacht.svg) 50% 100%/cover no-repeat}
+.end h2{font-size:clamp(44px,7vw,104px)}
+.end .get{margin-top:34px}
+.end .arm{color:var(--dim)}
+.end .arm:hover,.end .arm:focus-visible{color:var(--white)}
+.foot{background:#0b242b;display:flex;flex-wrap:wrap;gap:12px 40px;justify-content:space-between;padding:30px var(--side) 34px;font-size:15px;color:var(--dim)}
+.foot a:hover,.foot a:focus-visible{color:var(--white);outline:0;text-decoration:underline;text-underline-offset:4px}
+
+@media(max-width:760px){
+ body{font-size:17px}
+ .strip{position:absolute}
+ .hero{padding-top:92px}
+ .hero .get{margin-top:28px}
+ .two{grid-template-columns:1fr;gap:72px}
+ .two figure:last-child{margin-top:0}
+ .one{padding-left:0;padding-right:0}
+ .one h2,.one p{padding:0 var(--side)}
+ .one .clip{border-radius:0}
+ .end{padding-top:96px}
+}
+@media(max-height:620px) and (min-width:761px){.hero{padding-top:74px}.hero h1{font-size:clamp(64px,9vw,120px)}.hero .get{margin-top:22px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.strip,.get{transition:none}}
+</style>
+</head>
+<body>
+<a class="strip" id="strip" href="#laden"><span class="dot"></span><span id="word">Bibble</span></a>
+
+<main>
+<section class="hero" data-word="Bibble">
+<h1>Bibble</h1>
+<p class="lead">Der kleine Punkt, der deinen PC für dich bedient.</p>
+<a class="get" href="https://github.com/Danny6769/win-fast/releases/latest/download/BibbleSetup-x64.exe"><span class="dot"></span>Für Windows laden</a>
+<a class="arm" href="https://github.com/Danny6769/win-fast/releases/latest/download/BibbleSetup-arm64.exe">Version für ARM</a>
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="media/held-still.webp"><img class="held" src="media/held.webp" width="860" height="480" alt="Bibble unten rechts: Die Frage nach der Uhrzeit in Tokio wird getippt, darüber erscheint die Antwort."></picture>
+</section>
+
+<section class="show one" data-word="Building kino.html">
+<h2>Sag, was du willst.</h2>
+<p>Er baut, öffnet und klickt für dich.</p>
+<video class="clip" width="1600" height="1000" poster="media/bau.jpg" muted loop playsinline preload="none" aria-label="Bibble baut aus einem Satz eine Kinoseite und öffnet sie."><source src="media/bau.mp4" type="video/mp4"></video>
+</section>
+
+<section class="show two">
+<figure data-word="Testing">
+<video class="clip" width="860" height="538" poster="media/schau.jpg" muted loop playsinline preload="none" aria-label="Bibble listet auf, was er gerade macht."><source src="media/schau.mp4" type="video/mp4"></video>
+<h2>Schau ihm zu.</h2>
+<p>Maus drüber, und du siehst jeden Schritt.</p>
+</figure>
+<figure data-word="Claude oder Codex">
+<video class="clip" width="840" height="940" poster="media/wechsel.jpg" muted loop playsinline preload="none" aria-label="Ein Klick auf den Punkt wechselt zwischen Claude und Codex, Strg und Q öffnet den Verlauf."><source src="media/wechsel.mp4" type="video/mp4"></video>
+<h2>Claude oder Codex.</h2>
+<p>Ein Klick auf den Punkt wechselt.</p>
+</figure>
+</section>
+
+<section class="end" id="laden" data-word="Fertig">
+<h2>Laden, starten, fragen.</h2>
+<a class="get" href="https://github.com/Danny6769/win-fast/releases/latest/download/BibbleSetup-x64.exe"><span class="dot"></span>Für Windows laden</a>
+<a class="arm" href="https://github.com/Danny6769/win-fast/releases/latest/download/BibbleSetup-arm64.exe">Version für ARM</a>
+</section>
+</main>
+
+<footer class="foot"><span>Braucht Claude Code oder Codex. Windows warnt? „Weitere Informationen“, dann „Trotzdem ausführen“.</span><a href="https://github.com/Danny6769/win-fast">GitHub</a></footer>
+
+<script>
+{
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const strip = document.getElementById('strip'), word = document.getElementById('word');
+const say = text => {
+ if (word.textContent === text) return;
+ const from = strip.offsetWidth;
+ strip.style.width = 'auto';
+ word.textContent = text;
+ const to = strip.offsetWidth;
+ if (calm) { strip.style.width = ''; return; }
+ strip.style.width = from + 'px';
+ strip.offsetWidth;
+ strip.style.width = to + 'px';
+};
+const parts = [...document.querySelectorAll('[data-word]')];
+const seen = () => {
+ const line = innerHeight * .55;
+ let best = parts[0];
+ for (const p of parts) if (p.getBoundingClientRect().top < line) best = p;
+ say(best.dataset.word);
+};
+addEventListener('scroll', seen, {passive: true});
+seen();
+const films = document.querySelectorAll('video');
+if (calm) films.forEach(v => { v.controls = true; });
+else {
+ const eye = new IntersectionObserver(list => list.forEach(e => e.isIntersecting ? e.target.play().catch(() => {}) : e.target.pause()), {threshold: .25});
+ films.forEach(v => eye.observe(v));
+}
+}
+</script>
+</body>
+</html>
